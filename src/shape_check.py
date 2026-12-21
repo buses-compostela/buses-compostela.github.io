@@ -10,16 +10,18 @@ A gap with no fixes in between and a feasible speed is sparse sampling, not evid
 within 300 m of each other form a stretch. It is confirmed when
 - it has MIN_TRAV traversals or more, and at most 10% of bus passes run on the shape inside it (fixes within TIGHT m over 50 m);
 - the fixes trace one path: each traversal's fixes in between lie at a median of CONSISTENT m or less from the path traced by all,
-  90% of steps between consecutive fixes run forward along it, and it turns by at most 135 degrees at any point;
+  90% of steps between consecutive fixes run forward along it, and it turns by at most MAX_TURN degrees at any point;
 - it is not a layover: it ends past where it starts, away from the ends of a non-loop shape.
 The API shape is kept up to the last point where every traversal was within TIGHT m of it and from the first point where every
 traversal was back within TIGHT m. In between, the new path is a principal curve of the fixes (Gaussian-weighted means along the
-curve, fixes matched in their direction of travel), simplified to SIMPLIFY m.
+curve, fixes matched in their direction of travel), simplified to SIMPLIFY m; when another API shape runs along that path within
+DONOR_MED/DONOR_MAX m (another variant or line on the same road), its stretch replaces the traced path, which cuts corners between fixes.
 
 --write saves gtfs_parts/shapes/<trayecto>.json (format in shapes.py) with the confirmed stretches whose new path keeps every stop of
 the trayecto's trips (from --zip) within STOP_M m, then checks the corrected shape again (3 rounds at most). It writes nothing for a
 trayecto when a stretch with enough traversals but no single traced path remains (a partial fix can put a second pass of a loop
-on the first one's road). A trayecto without a written correction keeps its file. --corrected checks the shapes as built (corrections whose API shape is unchanged).
+on the first one's road). A trayecto without a written correction keeps its file. Then propagate() gives the same new path to other trayectos whose API shape
+repeats the removed stretch, when their own buses agree. --corrected checks the shapes as built (corrections whose API shape is unchanged).
 
 Usage: shape_check.py REC [REC ...] [--zip site/gtfs.zip] [--tray T ...] [--write | --corrected]
 """
@@ -30,7 +32,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from shapes import xy, KX, KY, LAT0, LON0
 from home import HOME
 
-NEAR, TIGHT, VMAX, MIN_TRAV, CONSISTENT, SIMPLIFY, STOP_M = 60.0, 15.0, 25.0, 5, 25.0, 5.0, 30.0
+NEAR, TIGHT, VMAX, MIN_TRAV, CONSISTENT, SIMPLIFY, STOP_M = 30.0, 15.0, 25.0, 5, 25.0, 5.0, 30.0   # NEAR 60 m let a parallel street 50 m away (C3, Avda. Xoan XXIII) count as on the shape
+MAX_TURN = 150   # degrees; L1 turns 147 degrees to serve the Boisaca cemetery stop
 TZ = ZoneInfo('Europe/Madrid')
 
 def angdiff(a, b): return abs((a - b + 180) % 360 - 180)
@@ -178,6 +181,45 @@ def simplify(c, tol):
 
 def latlon(p): return [round(p[1] / KY + LAT0, 7), round(p[0] / KX + LON0, 7)]
 
+DONOR_MED, DONOR_MAX = 10.0, 40.0   # another API shape's stretch replaces the traced path when its points lie at a median of
+                                    # DONOR_MED m and at most DONOR_MAX m from it (both ways), with a length within 20%
+_api = {}
+def api_shapes():
+    if not _api:
+        D = f'{HOME}/data/shapes'
+        _api.update({f[:-5]: Shape(json.load(open(f'{D}/{f}'))) for f in sorted(os.listdir(D)) if f.endswith('.json')})
+    return _api
+
+def passes_near(S, x, y, maxd=25.0):
+    """Progress of each pass of S within maxd m of (x, y)."""
+    out, run = [], None
+    for i in range(len(S.xy) - 1):
+        d, p = S.seg(i, x, y)
+        if d <= maxd: run = (d, p) if run is None or d < run[0] else run
+        elif run: out.append(run[1]); run = None
+    return out + ([run[1]] if run else [])
+
+def gaps(c1, c2):
+    """Distances from points every 10 m along c1 to c2, and from c2 to c1."""
+    near = lambda pts, c: [min(seg_dist(a, b, *p)[0] for a, b in zip(c, c[1:])) for p in resample(pts, 10)]
+    return near(c1, c2) + near(c2, c1)
+
+def donor(curve):
+    """(trayecto, path): the stretch of an API shape, in either direction, that runs along curve from its first to its last point
+    (DONOR_MED, DONOR_MAX). The traced path cuts corners between fixes about 80 m apart; an API shape that already uses the road
+    follows it, and comes from the same source as the rest of the feed. None when no API shape covers the road."""
+    L = sum(map(math.dist, curve, curve[1:])); best = None
+    for t, S in api_shapes().items():
+        for a in passes_near(S, *curve[0]):
+            for b in passes_near(S, *curve[-1]):
+                if not 0.8 * L <= abs(b - a) <= 1.25 * L + 30: continue
+                lo, hi = min(a, b), max(a, b)
+                path = [S.at(lo)] + [p for p, c in zip(S.xy, S.cum) if lo < c < hi] + [S.at(hi)]
+                path = path if a <= b else path[::-1]
+                g = gaps(curve, path); med = stt.median(g)
+                if med <= DONOR_MED and max(g) <= DONOR_MAX and (best is None or med < best[0]): best = (med, t, path)
+    return None if best is None else (best[1], [curve[0]] + best[2][1:-1] + [curve[-1]])
+
 def stop_seqs(zpath):
     z = zipfile.ZipFile(zpath); rd = lambda n: csv.DictReader(io.TextIOWrapper(z.open(n), encoding='utf-8'))
     stops = {r['stop_id']: (r['stop_name'], float(r['stop_lat']), float(r['stop_lon'])) for r in rd('stops.txt')}
@@ -238,6 +280,8 @@ def check(tray, fixes, sh, api, seqs, stops):
         skel = max((dedup([(f['x'], f['y']) for f in u]) for u in use), key=len)   # first path: the traversal with most fixes
         flat = [f for u in use for f in u]
         curve = simplify(principal(sh.at(lo), sh.at(hi), skel, flat), SIMPLIFY)
+        dn = donor(curve); src = f'path from the API shape of {dn[0]}' if dn else 'path traced from the fixes'
+        if dn: curve = dn[1]
         per = sorted(stt.median(project(curve, f)[0] if project(curve, f) else 999 for f in v[3][v[5] + 1:v[6]]) for v in g if v[6] > v[5] + 1)
         proj = [[project(curve, f) for f in u] for u in use]
         fwd = [bool(e and f and f[1] >= e[1] - 30) for u in proj for e, f in zip(u, u[1:])]; fwd = sum(fwd) / max(1, len(fwd))
@@ -246,12 +290,12 @@ def check(tray, fixes, sh, api, seqs, stops):
         before, after = dirdist(sh.xy), dirdist(spliced.xy)
         in_stops = sorted({stops[st][0] for seq in seqs.get(tray, ()) for st, (d, p) in zip(seq, stop_prog(api, seq, stops)) if lo < p < hi})
         turn = max((angdiff(bearing(a, b), bearing(b, c)) for a, b, c in zip(curve, curve[1:], curve[2:])), default=0)
-        ok = passes <= 0.1 * (len(g) + passes) and per[-1] <= CONSISTENT and fwd >= 0.9 and turn <= 135
+        ok = passes <= 0.1 * (len(g) + passes) and per[-1] <= CONSISTENT and fwd >= 0.9 and turn <= MAX_TURN
         note = (f'{len(g)} traversals ({", ".join(f"{c} {k}" for k, c in kinds.items())}), {len(offs)} fixes in between at median/p90 {q(before)} m '
-                f'from the {"API" if sh is api else "corrected"} shape and {q(after)} m from the new path in their direction; {passes} passes on the shape inside')
+                f'from the {"API" if sh is api else "corrected"} shape and {q(after)} m from the new path in their direction; {passes} passes on the shape inside; {src}')
         print(f'{msg}, {"CONFIRMED" if ok else "not confirmed"}: fixes in between at median/p90 {q(before)} m from the shape and {q(after)} m from the '
               f'new path in their direction (traversal medians {per[0]:.0f} to {per[-1]:.0f} m, {100 * fwd:.0f}% of steps forward, sharpest turn {turn:.0f} degrees), '
-              f'path {sum(map(math.dist, curve, curve[1:])):.0f} m for {hi - lo:.0f} m of shape, stops inside: {", ".join(in_stops) or "none"}')
+              f'path {sum(map(math.dist, curve, curve[1:])):.0f} m for {hi - lo:.0f} m of shape ({src}), stops inside: {", ".join(in_stops) or "none"}')
         if ok: out.append((lo, hi, curve, note))
         elif passes <= 0.1 * (len(g) + passes): pending.append((lo, hi))
     return out, pending
@@ -274,7 +318,7 @@ def main():
     ap.add_argument('--tray', nargs='*'); ap.add_argument('--write', action='store_true'); ap.add_argument('--corrected', action='store_true')
     a = ap.parse_args()
     stops, seqs = stop_seqs(a.zip); fixes = load_fixes(a.rec); D, O = f'{HOME}/data/shapes', f'{HOME}/gtfs_parts/shapes'
-    span = sorted(f['time'] for v in fixes.values() for f in v); print(f'{len(span)} fixes, {span[0]} to {span[-1]}')
+    span = sorted(f['time'] for v in fixes.values() for f in v); print(f'{len(span)} fixes, {span[0]} to {span[-1]}'); written = {}
     for tray in sorted({t for _, t in fixes} & {f[:-5] for f in os.listdir(D)}):
         if a.tray and tray not in a.tray: continue
         raw = open(f'{D}/{tray}.json', 'rb').read(); md5 = hashlib.md5(raw).hexdigest(); api = sh = Shape(json.loads(raw))
@@ -300,6 +344,40 @@ def main():
                        note=f'fixes {span[0][:10]} to {span[-1][:10]}: ' + '; '.join(f'{changed[k][0]}-{changed[k][1]} m: {notes[k]}' for k in order)),
                   open(f'{O}/{tray}.json', 'w'))
         print(f'  wrote {O}/{tray}.json: {work.L:.0f} m (API {api.L:.0f} m), API meters changed {[changed[k] for k in order]}')
+        written[tray] = (api, work, [changed[k] for k in order])
+    if a.write: propagate(written, fixes, seqs, stops, span)
+
+def propagate(written, fixes, seqs, stops, span):
+    """The API repeats a wrong road in every shape that shares it (L1, C2, and L12 near the Clínico). Give another trayecto the same
+    new path when its API shape runs along the removed stretch in the same direction (90% of it within 15 m), its own buses show 3
+    or more fixes on the new path and at most 10% of their fixes there on the removed road, no stop of its trips lies on the removed
+    stretch, and the trayecto has no correction file and no stretch without one traced path (check())."""
+    D, O = f'{HOME}/data/shapes', f'{HOME}/gtfs_parts/shapes'
+    for src, (api, work, changed) in written.items():
+        for x0, x1 in changed:
+            old = [api.at(p) for p in range(int(x0) + 30, int(x1) - 30, 10)]; olddir = [bearing(api.at(p), api.at(p + 5)) for p in range(int(x0) + 30, int(x1) - 30, 10)]
+            e0, e1 = api.at(x0), api.at(x1)
+            k0 = min(range(len(work.xy)), key=lambda k: math.dist(work.xy[k], e0)); k1 = min(range(len(work.xy)), key=lambda k: math.dist(work.xy[k], e1))
+            new = work.xy[k0:k1 + 1]
+            for t, S in api_shapes().items():
+                if t == src or os.path.exists(f'{O}/{t}.json') or t in written: continue
+                near = [min((S.seg(i, *p)[0], i) for i in range(len(S.xy) - 1)) for p in old]
+                if sum(d <= 15 and angdiff(S.brg[i], b) <= 45 for (d, i), b in zip(near, olddir)) < 0.9 * len(old): continue
+                own = [f for (_, tt), v in fixes.items() if tt == t for f in v]
+                on_new = sum(min(seg_dist(a, b, f['x'], f['y'])[0] for a, b in zip(new, new[1:])) <= 25 for f in own)
+                on_old = sum(min(seg_dist(a, b, f['x'], f['y'])[0] for a, b in zip(old, old[1:])) <= 25 and min(seg_dist(a, b, f['x'], f['y'])[0] for a, b in zip(new, new[1:])) > 40 for f in own)
+                p0, p1 = (min(passes_near(S, *e, maxd=30), key=lambda p: abs(p - S.L / 2), default=None) for e in (e0, e1))
+                head = f'  {t} shares {src} {x0}-{x1} m: {on_new} fixes on the new path, {on_old} on the removed road'
+                if p0 is None or p1 is None or p1 <= p0: print(head + ', not propagated (ends not found in order)'); continue
+                if on_new < 3 or on_old > 0.1 * (on_new + on_old): print(head + ', not propagated (evidence)'); continue
+                if any(p0 < p < p1 for seq in seqs.get(t, ()) for _, p in stop_prog(S, seq, stops)): print(head + ', not propagated (a stop on it)'); continue
+                if check(t, fixes, S, S, seqs, stops)[1]: print(head + ', not propagated (the trayecto has a stretch without one traced path)'); continue
+                sh, tags = splice(S, list(S.cum), p0, p1, new)
+                raw = open(f'{D}/{t}.json', 'rb').read()
+                json.dump(dict(points=[latlon(p) for p in sh.xy], api_md5=hashlib.md5(raw).hexdigest(), changed=[[round(p0), round(p1)]],
+                               note=f'fixes {span[0][:10]} to {span[-1][:10]}: {round(p0)}-{round(p1)} m: same stretch as the {src} correction; '
+                                    f'{on_new} fixes of {t} on the new path, {on_old} on the removed road'), open(f'{O}/{t}.json', 'w'))
+                print(head + f', wrote {O}/{t}.json ({round(p0)}-{round(p1)} m)')
 
 if __name__ == '__main__':
     main()

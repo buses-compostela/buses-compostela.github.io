@@ -31,6 +31,15 @@ fieldset label.range input { flex: 1; }
 #traysum { margin: 6px 0; }
 #traysum b { color: var(--ink); font-weight: 600; }
 
+#traylegend p { margin: 8px 0 4px; }
+#traylegend .tl { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+#traylegend .tl button.iso { flex: 1; display: flex; align-items: center; gap: 6px; text-align: left; border-color: transparent; background: transparent; padding: 2px 4px; }
+#traylegend .tl button.iso:hover { background: #f0f0f0; }
+#traylegend .tl button.iso.on { border-color: var(--ink); background: var(--surface); }
+#traylegend .tl.dim button.iso { opacity: .45; }
+#traylegend .tl svg { flex: none; }
+#traylegend .tl .n { margin-left: auto; color: var(--ink2); }
+#traylegend .tl button.view { flex: none; font-size: 12px; padding: 1px 6px; }
 #focus button { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 4px 8px; border-color: var(--focus); background: #fff8e6; }
 #focus button.on { background: #fde9b5; }
 

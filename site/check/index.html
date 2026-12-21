@@ -21,6 +21,7 @@
   <label class="field">Line <select id="line"></select></label>
   <label class="field">Trayecto <select id="tray"></select></label>
   <div id="traysum" class="note"></div>
+  <div id="traylegend"></div>
   <div id="focus"></div>
 
   <fieldset>
@@ -33,16 +34,18 @@
   <fieldset id="layers">
     <legend>Show</legend>
     <label><input type="checkbox" data-show="api" checked> API route</label>
-    <label><input type="checkbox" data-show="fix" checked> Corrected route</label>
+    <label><input type="checkbox" data-show="fix" checked> <span id="fixlabel">Corrected route</span></label>
     <label><input type="checkbox" data-show="stops" checked> Stops</label>
     <label><input type="checkbox" data-show="km" checked> Kilometer marks</label>
     <label><input type="checkbox" data-show="pos" checked> Positions</label>
+    <label><input type="checkbox" data-show="other"> Positions of other trayectos of this line</label>
+    <label><input type="checkbox" data-show="lines"> Positions of other lines</label>
     <label><input type="checkbox" data-show="tracks" checked> Tracks</label>
     <label><input type="checkbox" data-show="events"> Suspect events of all tracks</label>
   </fieldset>
 
   <fieldset id="distto">
-    <legend>Color positions by distance to</legend>
+    <legend>Color positions by distance to (one trayecto)</legend>
     <label><input type="radio" name="dist" value="da" checked> API route</label>
     <label><input type="radio" name="dist" value="dc"> Corrected route</label>
   </fieldset>
