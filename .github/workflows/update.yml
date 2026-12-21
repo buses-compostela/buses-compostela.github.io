@@ -3,7 +3,7 @@ name: update
 # so the feed start follows the date). A push made with GITHUB_TOKEN does not start pages.yml, so this workflow deploys Pages itself.
 on:
   schedule:
-    - cron: '40 2 * * *'
+    - cron: '15 1 * * *'   # before Transitous's imports (02:30 UTC and 05:00 Berlin), so the zip and the realtime ids move first
   workflow_dispatch:
     inputs:
       full:
