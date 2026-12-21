@@ -18,23 +18,31 @@ Both realtime feeds also exist as `.json`, and `/health` reports status.
 ## Limits
 
 - Unofficial. Not published by the Concello or the operator.
-- Timetables run 2026-12-21 to 2027-12-31, the last date the API serves. They come from the API on sampled dates, with a summer timetable (July and August) on lines 1, 5, 6, 8, C1, C2, and C4. Line 8 follows the school calendar. The API has no holiday timetables, so holidays use the weekday timetable. Times are minutes in the source; stops after the first get +30 s.
-- Fares cover five products. Line 2 (airport) has its own fare, which is not published, so it is left out. There is no accessibility data.
-- The source has no trip ids, so realtime trips are inferred from position and delay. A check against buses seen leaving a terminal found the right trip 97% of the time (one afternoon, about 25 buses). Delays are estimates.
+- Timetables are those the API serves, up to its last date (now 2027-12-31), and a daily job follows its changes (see Updates). Times are minutes in the source; stops after the first get +30 s.
+- The API has no holiday timetables: on holidays it returns the weekday timetable, and so does the feed. The printed timetables and the contract group holidays with Sundays ("Domingos e festivos"); the buses observed on the coming holidays will settle which one runs.
+- On line 1 the API lists 7 weekday departures twice, under two service ids with identical times. The feed keeps one of each pair: on 2026-12-21 one bus left at each of the 5 pairs recorded.
+- Fares cover five products. Line 2 (airport) has its own fare, which is not published, so it is left out. There is no accessibility data: the contract requires low-floor buses with ramps, but no published source confirms the buses in service.
+- The source has no trip ids, so realtime trips are inferred from position and delay. A check against buses seen leaving a terminal found the right trip 94 to 97% of the time (afternoons of 2026-12-21). Delays are estimates.
 
-## Rebuild
+## Updates
 
-About an hour of API requests, 0.3 to 0.6 s apart.
+A GitHub Actions workflow (`.github/workflows/update.yml`) runs every night:
+
+1. `src/update.py` keeps `data/`, a compact copy of the API responses, current. Each run fetches every line's timetable for the next 10 days and for one day in 21 of the rest, probes past the last served date, and rescans a line on every date when its timetable changes. Pass times are rechecked for one service in 28. About 650 requests, 0.55 s apart.
+2. `src/build_gtfs.py` builds the zip. `src/services.py` turns the per-date timetables into GTFS services.
+3. When the service differs from the published zip (`src/compare.py`), or the published feed starts more than 28 days earlier, `src/qa.py` checks the zip (every line and date against the API, MobilityData validator without errors, Transitous's `gtfsclean` dropping no trips), and the workflow commits and deploys it.
+
+The realtime server checks for a new zip every 15 minutes and restarts with it (`deploy/`), because trip ids change with the services.
+
+Locally (`gtfs-realtime-bindings` is needed for the realtime scripts only):
 
 ```
-pip install gtfs-realtime-bindings
-python src/fetch_static.py && python src/fetch_week.py 2026-12-22 2026-12-22
-python src/fetch_week.py 2027-01-11 2027-01-17 && python src/fetch_week.py 2027-07-12 2027-07-18
-python src/fetch_trayectos.py && python src/fetch_itinerarios.py && python src/fetch_horaspaso.py
+python src/update.py            # --full rescans every date and service (about 2 hours)
 python src/build_gtfs.py        # out/gtfs.zip
-python src/check_calendar.py out/gtfs.zip   # one timetable per line and day
+python src/qa.py out/gtfs.zip --validator gtfs-validator-cli.jar --gtfsclean gtfsclean
 python src/rt_live.py 8090      # realtime server, polls every 5 s
 python src/check_rt.py          # live trip updates against the published zip
+python src/holiday_check.py rec/vehicles-2026-12-25.jsonl   # which timetable the buses ran
 ```
 
-`gtfs_parts/` holds the calendar, transfers, and fares used by the build.
+`gtfs_parts/` holds the fares and the holiday list.

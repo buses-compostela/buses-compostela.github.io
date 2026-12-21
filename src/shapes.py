@@ -1,25 +1,31 @@
-"""Route shapes per trayecto from cache/itinerario (Buskbus/ItinerarioServicioDetalle).
+"""Route shapes per trayecto: data/shapes/ when it exists (the build), else shapes.txt of out/gtfs.zip (the realtime server,
+which then uses exactly the shapes of the feed it serves).
 
 shape(tray) -> (points [(lat, lon)], cumulative meters)
 stop_progress(tray, stop coords) -> progress in meters along the shape for each stop, monotone non-decreasing
 (search for each stop starts at the segment of the previous stop, so loops and repeated places stay in order).
 """
-import glob, json, math, os, bisect
+import csv, io, json, math, os, bisect, zipfile
 
 import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from home import HOME
-C = HOME + '/cache/itinerario'
 LAT0, LON0 = 42.88, -8.54
 KX, KY = 111320 * math.cos(math.radians(LAT0)), 110540
 def xy(lat, lon): return ((lon - LON0) * KX, (lat - LAT0) * KY)
 
+def _raw():
+    d = f'{HOME}/data/shapes'
+    if os.path.isdir(d):
+        return {f[:-5]: [tuple(p) for p in json.load(open(f'{d}/{f}'))] for f in sorted(os.listdir(d)) if f.endswith('.json')}
+    rows = {}
+    for r in csv.DictReader(io.TextIOWrapper(zipfile.ZipFile(f'{HOME}/out/gtfs.zip').open('shapes.txt'), encoding='utf-8')):
+        rows.setdefault(r['shape_id'], []).append((int(r['shape_pt_sequence']), float(r['shape_pt_lat']), float(r['shape_pt_lon'])))
+    return {k: [(la, lo) for _, la, lo in sorted(v)] for k, v in rows.items()}
+
 _shapes = {}
 def _load():
     if _shapes: return
-    for f in sorted(glob.glob(f'{C}/*.json')):
-        tray = os.path.basename(f).split('_')[1]
-        if tray in _shapes: continue
-        pts = [(p['latitud'], p['longitud']) for p in json.load(open(f))['data']]
+    for tray, pts in _raw().items():
         out = [pts[0]]
         for p in pts[1:]:   # drop points within 0.5 m of the previous kept point (duplicate shape_dist_traveled otherwise)
             a, b = xy(*out[-1]), xy(*p)

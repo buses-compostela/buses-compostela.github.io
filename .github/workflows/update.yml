@@ -1,0 +1,87 @@
+name: update
+# Daily: bring data/ up to date with the API, rebuild the feed, and publish it when the service changes (or every 28 days,
+# so the feed start follows the date). A push made with GITHUB_TOKEN does not start pages.yml, so this workflow deploys Pages itself.
+on:
+  schedule:
+    - cron: '40 2 * * *'
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Rescan every date and every service
+        type: boolean
+        default: false
+      force:
+        description: Check and publish even when the service is unchanged
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: update
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    outputs:
+      publish: ${{ steps.decide.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Follow the API
+        run: python src/update.py ${{ inputs.full && '--full' || '' }}
+      - name: Build
+        run: python src/build_gtfs.py
+      - name: Decide
+        id: decide
+        run: |
+          if [ "${{ inputs.force }}" != true ] && python src/compare.py site/gtfs.zip out/gtfs.zip --max-age 28; then echo publish=false; else echo publish=true; fi >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
+        if: steps.decide.outputs.publish == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@v5
+        if: steps.decide.outputs.publish == 'true'
+        with:
+          go-version: stable
+          cache: false
+      - name: QA
+        if: steps.decide.outputs.publish == 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/validator.jar" https://github.com/MobilityData/gtfs-validator/releases/download/v9.0.1/gtfs-validator-9.0.1-cli.jar
+          GOPROXY=direct GOBIN="$RUNNER_TEMP" go install github.com/public-transport/gtfsclean@latest
+          python src/qa.py out/gtfs.zip --validator "$RUNNER_TEMP/validator.jar" --gtfsclean "$RUNNER_TEMP/gtfsclean"
+      - name: Commit
+        run: |
+          msg="update data"
+          if [ "${{ steps.decide.outputs.publish }}" = true ]; then
+            python src/update.py --prune
+            cp out/gtfs.zip site/gtfs.zip
+            msg="update feed"
+          fi
+          git add data site/gtfs.zip
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m "$msg"
+          git push
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.decide.outputs.publish == 'true'
+        with:
+          path: site
+  deploy:
+    needs: update
+    if: needs.update.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

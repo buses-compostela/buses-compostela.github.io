@@ -1,0 +1,9 @@
+[Unit]
+Description=Install a new STELA GTFS zip from GitHub Pages
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/stela-gtfs-sync
+Nice=10

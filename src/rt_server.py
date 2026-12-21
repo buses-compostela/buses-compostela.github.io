@@ -21,7 +21,7 @@ from google.protobuf.json_format import MessageToDict
 from google.transit import gtfs_realtime_pb2 as rt
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from home import HOME as ROOT   # holds out/, cache/itinerario/, rec/
+from home import HOME as ROOT   # holds out/ and rec/
 ZIP = f'{ROOT}/out/gtfs.zip'
 TZ = ZoneInfo('Europe/Madrid')
 LIVE = 'https://bus.stela.gal/wp-json/timebus/v1/tiempo-real/vehiculos'
@@ -53,11 +53,11 @@ CD = _load_cd()
 DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 
 def active(service, d):
-    c = CAL[service]
     e = CD.get((service, d.strftime('%Y%m%d')))
     if e == '1': return True
     if e == '2': return False
-    return c['start_date'] <= d.strftime('%Y%m%d') <= c['end_date'] and c[DAYS[d.weekday()]] == '1'
+    c = CAL.get(service)   # services defined only by calendar_dates have no calendar row
+    return bool(c) and c['start_date'] <= d.strftime('%Y%m%d') <= c['end_date'] and c[DAYS[d.weekday()]] == '1'
 
 def xy(lat, lon, lat0):
     return lon * 111320 * math.cos(math.radians(lat0)), lat * 110540

@@ -6,11 +6,13 @@ bus through the day and scores candidate trips (see tracker.py). The feeds serve
 - VehiclePositions: every tracked bus; trip descriptor only when the bus has an accepted trip, one bus per trip.
 - TripUpdates: the delay of that trip, repeated for the remaining stops (progress along the shape).
 Endpoints: /gtfs.zip, /vehicle-positions.{pb,json}, /trip-updates.{pb,json}, /health
+Every ETA_EVERY s a second thread asks the app API for the minutes to the next bus at ETA_STOPS stops (what the app shows) and writes
+them, with this server's own prediction for the same stop and line, to rec/eta-<date>.jsonl (scored later by eta_eval.py).
 Run: python rt_live.py [port]
 """
 import json, os, sys, threading, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import rt_server as R, tracker as T
+import api as A, rt_server as R, tracker as T
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from google.protobuf.json_format import MessageToDict
@@ -85,6 +87,58 @@ def build():
                 s.arrival.delay = int(delay); s.departure.delay = int(delay)
     return vp, tu, dict(active=active, matched=matched, anchored=anchored, layover=layover, relaxed=relaxed)
 
+ETA_STOPS, ETA_EVERY = 50, 60
+
+def eta_stops():
+    """A fixed set of ETA_STOPS stops: on each route's busiest trayecto the stops a third and two thirds of the way along, then the
+    stops with most trips."""
+    trips_at, by_tray = {}, {}
+    for tid, seq in R.ST.items():
+        for st, _ in seq: trips_at[st] = trips_at.get(st, 0) + 1
+        by_tray.setdefault((R.TRIPS[tid]['route_id'], tid.split('_')[1]), []).append(tid)
+    out = []
+    for r in sorted({r for r, _ in by_tray}):
+        tray = max((k for k in by_tray if k[0] == r), key=lambda k: (len(by_tray[k]), k))
+        seq = R.ST[by_tray[tray][0]]
+        out += [seq[len(seq) // 3][0], seq[2 * len(seq) // 3][0]]
+    for st in sorted(trips_at, key=lambda x: (-trips_at[x], x)):
+        if len(set(out)) >= ETA_STOPS: break
+        out.append(st)
+    return sorted(set(out))[:ETA_STOPS]
+
+def our_etas(now):
+    """(stop, route) -> seconds until the earliest arrival predicted by this server's trip updates (at least -30 s)."""
+    _, tu, _ = build_cached(); out = {}
+    for e in tu.entity:
+        u = e.trip_update; tid = u.trip.trip_id; seq = R.ST.get(tid)
+        if not seq: continue
+        midnight = datetime.strptime(u.trip.start_date, '%Y%m%d').replace(tzinfo=R.TZ).timestamp()
+        for s in u.stop_time_update:
+            eta = midnight + seq[s.stop_sequence - 1][1] + s.arrival.delay - now
+            k = (s.stop_id, u.trip.route_id)
+            if eta >= -30 and eta < out.get(k, 1e9): out[k] = eta
+    return out
+
+def eta_loop():
+    stops = eta_stops(); wanted = set(stops)
+    while True:
+        t0 = time.time()
+        try:
+            op = A.etas(stops); now = time.time(); ours = our_etas(now); nowd = datetime.fromtimestamp(now, R.TZ)
+            rows, listed = [], set()
+            for x in op:
+                k = (x['codigoParada'], x['codigoLinea']); listed.add(k)
+                rows.append({'t': nowd.isoformat(timespec='seconds'), 'stop': k[0], 'line': k[1], 'op_min': x.get('minutos'),
+                             'op_time': x.get('fechaTiempos'), 'ours_s': None if k not in ours else round(ours[k])})
+            for k, v in ours.items():
+                if k[0] in wanted and k not in listed:
+                    rows.append({'t': nowd.isoformat(timespec='seconds'), 'stop': k[0], 'line': k[1], 'op_min': None, 'op_time': None, 'ours_s': round(v)})
+            with open(f'{R.ROOT}/rec/eta-{nowd.date()}.jsonl', 'a') as fh: fh.write(''.join(json.dumps(r) + '\n' for r in rows))
+            STATE.update(eta_polls=STATE.get('eta_polls', 0) + 1, eta_error=None)
+        except Exception as e:
+            STATE['eta_error'] = f'{type(e).__name__}: {e}'
+        time.sleep(max(1.0, ETA_EVERY - (time.time() - t0)))
+
 _BUILD = {'t': 0.0, 'v': None}
 def build_cached(ttl=2.0):
     """Build the feeds at most once per `ttl` seconds, whatever the number of readers."""
@@ -131,5 +185,6 @@ if __name__ == '__main__':
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8090
     print('preloaded fixes:', preload(), flush=True)
     threading.Thread(target=poll_loop, daemon=True).start()
+    threading.Thread(target=eta_loop, daemon=True).start()
     print(f'serving on http://127.0.0.1:{port}', flush=True)
     ThreadingHTTPServer(('127.0.0.1', port), H).serve_forever()

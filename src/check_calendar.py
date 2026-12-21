@@ -1,37 +1,43 @@
 #!/usr/bin/env python3
-"""Calendar sanity check of a GTFS zip: for every date from the feed start to the feed end and every route, exactly one primary
-timetable must be active (night extras are allowed on top). Reports gaps (no trips) and overlaps (two primaries).
-Usage: check_calendar.py [feed.zip]   (default: out/gtfs.zip under the data folder)
-Known gaps in the 2026 feed: lines 12, 31, 35, 38 have no Sunday service in the API."""
-import sys, os, csv, io, zipfile, collections
+"""Check a built zip against data/: on every date of the feed, every line runs exactly the services of the API timetable for
+that date, less duplicates (services.trips_of; on holidays, when gtfs_parts/calendar/holidays.json applies, the timetable of a Sunday). Prints the days without
+service by (line, weekday). Usage: check_calendar.py [feed.zip] (default out/gtfs.zip). Exit status 1 on any mismatch."""
+import collections, csv, io, os, sys, zipfile
 from datetime import date, timedelta
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import services as SV, store
 from home import HOME
 path = sys.argv[1] if len(sys.argv) > 1 else f'{HOME}/out/gtfs.zip'
 z = zipfile.ZipFile(path); rd = lambda n: list(csv.DictReader(io.TextIOWrapper(z.open(n), encoding='utf-8'))) if n in z.namelist() else []
 cal = {r['service_id']: r for r in rd('calendar.txt')}
 cd = {(r['service_id'], r['date']): r['exception_type'] for r in rd('calendar_dates.txt')}
-lines_of = collections.defaultdict(set)
-for t in rd('trips.txt'): lines_of[t['service_id']].add(t['route_id'])
 DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
-EXTRA = {s for s in cal if s.endswith('EXTRA')}
-def active(s, d):
-    ds = d.strftime('%Y%m%d'); e = cd.get((s, ds))
+def active(s, ds, wd):
+    e = cd.get((s, ds))
     if e: return e == '1'
-    c = cal[s]; return c['start_date'] <= ds <= c['end_date'] and c[DAYS[d.weekday()]] == '1'
-fi = rd('feed_info.txt')[0]
-d0 = date.fromisoformat('-'.join([fi['feed_start_date'][:4], fi['feed_start_date'][4:6], fi['feed_start_date'][6:]]))
-d1 = date.fromisoformat('-'.join([fi['feed_end_date'][:4], fi['feed_end_date'][4:6], fi['feed_end_date'][6:]]))
-routes = sorted({r['route_id'] for r in rd('routes.txt')})
-gaps = collections.Counter(); overlaps = []; n = 0
-d = d0
-while d <= d1:
-    for r in routes:
-        prim = [s for s in cal if s not in EXTRA and r in lines_of[s] and active(s, d)]
-        n += 1
-        if not prim: gaps[(r[-2:], DAYS[d.weekday()])] += 1
-        elif len(prim) > 1: overlaps.append((d.isoformat(), r[-2:], prim))
+    c = cal.get(s); return bool(c) and c['start_date'] <= ds <= c['end_date'] and c[DAYS[wd]] == '1'
+by_service = collections.defaultdict(list)
+for t in rd('trips.txt'): by_service[t['service_id']].append((t['route_id'], t['trip_id'].split('_')[2]))
+fi = rd('feed_info.txt')[0]; iso = lambda s: f'{s[:4]}-{s[4:6]}-{s[6:]}'
+start, end = iso(fi['feed_start_date']), iso(fi['feed_end_date'])
+hol = SV.holidays(); eff = SV.effective(store.sigs(), start, end, hol)
+sids = {}
+def expected(l, s):
+    if (l, s) not in sids: sids[(l, s)] = set(SV.trips_of(l, s))
+    return sids[(l, s)]
+bad, gaps, n = [], collections.Counter(), 0
+d = date.fromisoformat(start)
+while d.isoformat() <= end:
+    ds = d.strftime('%Y%m%d'); got = collections.defaultdict(set)
+    for s, ts in by_service.items():
+        if active(s, ds, d.weekday()):
+            for l, sid in ts: got[l].add(sid)
+    for l in eff:
+        n += 1; want = expected(l, eff[l].get(d.isoformat(), 'none'))
+        if got[l] != want: bad.append((d.isoformat(), l, len(want - got[l]), len(got[l] - want)))
+        if not want: gaps[(l[-2:], DAYS[d.weekday()][:3])] += 1
     d += timedelta(1)
-print(f'{path}: {n} (date, route) pairs from {d0} to {d1}')
-print('gaps by (line, weekday):', dict(gaps) or 'none')
-print('overlapping primary timetables:', len(overlaps), overlaps[:3])
+print(f'{path}: {n} (date, line) pairs from {start} to {end}, holidays applied: {bool(hol.get("apply"))}')
+print('days without service by (line, weekday):', dict(sorted(gaps.items())) or 'none')
+print('(date, line) pairs that differ from the API timetable:', len(bad), bad[:5])
+sys.exit(1 if bad else 0)

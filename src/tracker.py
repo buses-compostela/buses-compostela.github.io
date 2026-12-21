@@ -142,8 +142,8 @@ class Tracker:
                 Lt = SH.length(tray)
                 head = SH.nearest(tray, x, y, lo=0.0, hi=LOOP_BAND)           # reading as the start of a lap
                 tail = SH.nearest(tray, x, y, lo=Lt - LOOP_BAND, hi=Lt)       # reading as the end of a lap
-                if head and tail and head[0] <= 150 and tail[0] <= 150:
-                    opts = [(head[0], head[1]), (tail[0], tail[1])]
+                if head and tail and head[0] <= 150 and tail[0] <= 150:   # keep the reading near the last progress too: C2 passes
+                    opts += [(head[0], head[1]), (tail[0], tail[1])]       # within 150 m of its terminal 4.2 km into the lap
             h = tr.hyp.get(tid)
             if h is not None and h.done:
                 seen.add(tid); continue

@@ -1,0 +1,27 @@
+{
+  "apply": false,
+  "note": "Public holidays in Santiago de Compostela. With apply true, every line runs on these dates the timetable of a Sunday (services.py), as the contract groups holidays with Sundays ('Domingos e festivos', PPT CON2025000075 p. 58) while the API returns the weekday timetable. Turn on only after the buses observed on a holiday confirm it (src/holiday_check.py).",
+  "sources": {
+    "national 2026": "https://www.boe.es/diario_boe/txt.php?id=BOE-A-2025-21667",
+    "national 2027": "https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-21254",
+    "Galicia 2027": "https://www.xunta.gal/dog/Publicados/2026/20260702/AnuncioG0767-250626-0001_gl.html",
+    "Santiago 2027": "https://www.xunta.gal/dog/Publicados/2026/20261026/AnuncioG0767-161026-0001_gl.html"
+  },
+  "dates": {
+    "2026-12-25": "Natividade do Señor",
+    "2027-01-01": "Aninovo",
+    "2027-01-06": "Epifanía do Señor",
+    "2027-03-19": "San Xosé",
+    "2027-03-25": "Xoves Santo",
+    "2027-03-26": "Venres Santo",
+    "2027-05-01": "Festa do Traballo",
+    "2027-05-06": "Ascensión (Santiago)",
+    "2027-05-17": "Día das Letras Galegas",
+    "2027-08-16": "San Roque (Santiago)",
+    "2027-10-12": "Festa Nacional de España",
+    "2027-11-01": "Todos os Santos",
+    "2027-12-06": "Día da Constitución",
+    "2027-12-08": "Inmaculada Concepción",
+    "2027-12-25": "Natividade do Señor"
+  }
+}

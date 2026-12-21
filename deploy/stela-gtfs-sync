@@ -1,0 +1,20 @@
+#!/bin/sh
+# Install a new published GTFS zip on the realtime server and restart it (trip ids change with the services, so the zip
+# and the realtime feed must move together). Runs as root from stela-gtfs-sync.timer; downloads and checks run as user stela.
+set -eu
+D=/opt/stela-gtfs-rt
+cur=$D/out/gtfs.zip
+new=$D/out/gtfs.zip.new
+rm -f "$new"
+runuser -u stela -- curl -fsS --max-time 120 -A stela-gtfs-sync -R -z "$cur" -o "$new" https://buses-compostela.github.io/gtfs.zip
+[ -s "$new" ] || { rm -f "$new"; exit 0; }                      # 304: not modified
+if cmp -s "$new" "$cur"; then touch -r "$new" "$cur"; rm -f "$new"; exit 0; fi   # same bytes: keep the remote time for -z
+runuser -u stela -- "$D/venv/bin/python" -I -c '
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None
+need = {"agency.txt", "routes.txt", "stops.txt", "trips.txt", "stop_times.txt", "shapes.txt", "feed_info.txt"}
+assert need <= set(z.namelist()), need - set(z.namelist())
+assert len(z.read("trips.txt").splitlines()) > 1000' "$new"
+mv "$new" "$cur"
+systemctl restart stela-gtfs-rt.service
+echo "installed $(sha256sum "$cur" | cut -c1-12), restarted stela-gtfs-rt"
