@@ -1,0 +1,6 @@
+fare_id,price,currency_type,payment_method,transfers,transfer_duration
+billete_ordinario,1.00,EUR,0,0,
+billete_escolar,0.55,EUR,0,0,
+bono_ordinario,0.36,EUR,1,,3600
+bono_juvenil,0.20,EUR,1,,3600
+bono_infantil,0.00,EUR,1,0,

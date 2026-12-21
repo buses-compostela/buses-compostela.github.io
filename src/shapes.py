@@ -1,0 +1,84 @@
+"""Route shapes per trayecto from cache/itinerario (Buskbus/ItinerarioServicioDetalle).
+
+shape(tray) -> (points [(lat, lon)], cumulative meters)
+stop_progress(tray, stop coords) -> progress in meters along the shape for each stop, monotone non-decreasing
+(search for each stop starts at the segment of the previous stop, so loops and repeated places stay in order).
+"""
+import glob, json, math, os, bisect
+
+import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from home import HOME
+C = HOME + '/cache/itinerario'
+LAT0, LON0 = 42.88, -8.54
+KX, KY = 111320 * math.cos(math.radians(LAT0)), 110540
+def xy(lat, lon): return ((lon - LON0) * KX, (lat - LAT0) * KY)
+
+_shapes = {}
+def _load():
+    if _shapes: return
+    for f in sorted(glob.glob(f'{C}/*.json')):
+        tray = os.path.basename(f).split('_')[1]
+        if tray in _shapes: continue
+        pts = [(p['latitud'], p['longitud']) for p in json.load(open(f))['data']]
+        out = [pts[0]]
+        for p in pts[1:]:   # drop points within 0.5 m of the previous kept point (duplicate shape_dist_traveled otherwise)
+            a, b = xy(*out[-1]), xy(*p)
+            if math.hypot(a[0] - b[0], a[1] - b[1]) >= 0.5: out.append(p)
+        xys = [xy(*p) for p in out]
+        cum = [0.0]
+        for a, b in zip(xys, xys[1:]): cum.append(cum[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+        _shapes[tray] = (out, xys, cum)
+
+def trayectos():
+    _load(); return list(_shapes)
+
+def shape(tray):
+    _load(); s = _shapes.get(tray)
+    return None if s is None else (s[0], s[2])
+
+def xys(tray):
+    _load(); return _shapes[tray][1]
+
+def nearest(tray, x, y, lo=0.0, hi=None, start_seg=0):
+    """Closest point on the shape within progress range [lo, hi]. Returns (distance m, progress m, segment index)."""
+    _load()
+    pts, xs, cum = _shapes[tray]
+    best = None
+    i0 = max(0, bisect.bisect_right(cum, lo) - 1, start_seg)
+    for i in range(i0, len(xs) - 1):
+        if hi is not None and cum[i] > hi: break
+        ax, ay = xs[i]; bx, by = xs[i + 1]
+        dx, dy = bx - ax, by - ay
+        L = dx * dx + dy * dy
+        u = 0 if L == 0 else max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / L))
+        d = math.hypot(x - (ax + u * dx), y - (ay + u * dy))
+        if best is None or d < best[0]: best = (d, cum[i] + u * (cum[i + 1] - cum[i]), i)
+    return best
+
+def stop_progress(tray, coords):
+    """Monotone progress (m) of an ordered list of (lat, lon) stops along the shape of tray."""
+    _load()
+    out, seg, last = [], 0, 0.0
+    for lat, lon in coords:
+        x, y = xy(lat, lon)
+        # look ahead from the previous stop, but not past the point where a nearer match exists much later
+        b = nearest(tray, x, y, lo=last, start_seg=seg)
+        d, p, i = b
+        out.append(max(p, last)); last, seg = max(p, last), i
+    return out
+
+
+_loops = {}
+def is_loop(tray, thr=200.0):
+    """True when the first and last point of the shape are within `thr` meters (circular lines)."""
+    if tray not in _loops:
+        _load(); xs = _shapes[tray][1]
+        _loops[tray] = math.hypot(xs[0][0] - xs[-1][0], xs[0][1] - xs[-1][1]) < thr
+    return _loops[tray]
+
+def length(tray):
+    _load(); return _shapes[tray][2][-1]
+
+def end_xy(tray, last):
+    """Coordinates (meters, local frame) of the last (or first) shape point."""
+    _load(); xs = _shapes[tray][1]; return xs[-1] if last else xs[0]
