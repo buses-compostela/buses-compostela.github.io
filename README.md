@@ -24,7 +24,7 @@ Both realtime feeds also exist as `.json`, and `/health` reports status.
 
 ## Rebuild
 
-About an hour of API requests, 0.3 s apart.
+About an hour of API requests, 0.3 to 0.6 s apart.
 
 ```
 pip install gtfs-realtime-bindings
