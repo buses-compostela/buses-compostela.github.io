@@ -155,7 +155,7 @@ class Tracker:
                 lo = -900 if prog < 150 else -60
                 if delay < lo: c += min(25.0, ((lo - delay) / 120.0) ** 2)
                 if delay > LATE0: c += min(25.0, ((delay - LATE0) / 450.0) ** 2)
-                if tray == tr.tray: c -= 0.3
+                if tray == o['tray']: c -= 0.3
                 if h is not None:
                     dt = max(1.0, o['t'] - h.t)
                     c += min(25.0, ((delay - h.delay) / (30.0 + 0.4 * dt)) ** 2)
@@ -197,7 +197,36 @@ class Tracker:
         if mode == 'order': self._repair_order(out)   # optional: scored slightly worse on anchored ground truth, so off by default
         self._relaxed(out)
         self._layover(out)
-        return out
+        return self._debounce(out)
+
+    DEBOUNCE = 3   # polls; on 2026-12-21: 44% fewer flip-backs of a bus's published trip, right trip 94.0% -> 93.4%
+    def _debounce(self, out):
+        """Publish a bus's new trip only once the assignment has chosen it DEBOUNCE times in a row (call assignment() once per
+        poll); until then keep the trip published before, unless another bus now publishes it (one bus per trip)."""
+        if not hasattr(self, '_pub'): self._pub, self._cand = {}, {}
+        live = {t.id for t in self.tracks}
+        for k in list(self._pub):
+            if k not in live: del self._pub[k]
+        res = {}
+        for k in live:
+            new = out.get(k); old = self._pub.get(k)
+            if (new and new[0]) == (old and old[0]): self._cand.pop(k, None); res[k] = new; continue
+            c = self._cand.get(k)
+            n = c[1] + 1 if c and c[0] == (new and new[0]) else 1
+            self._cand[k] = ((new and new[0]), n)
+            res[k] = new if n >= self.DEBOUNCE or old is None else old
+        held = {}
+        for k, e in res.items():
+            if not e: continue
+            if e[0] in held:   # two buses on one trip: keep it with the bus the assignment gives it to
+                other = held[e[0]]
+                keep = k if out.get(k) and out[k][0] == e[0] else other
+                drop = other if keep == k else k
+                res[drop] = out.get(drop) if out.get(drop) and out[drop][0] != e[0] else None
+                held[e[0]] = keep
+            else: held[e[0]] = k
+        self._pub = {k: e for k, e in res.items() if e}
+        return dict(self._pub)
 
     def _entry(self, tr, tid, status='running'):
         h = tr.hyp[tid]

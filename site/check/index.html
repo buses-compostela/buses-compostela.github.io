@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Route and tracking check</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css" integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js" integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" crossorigin="anonymous"></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<aside id="side">
+  <header>
+    <h1>Route and tracking check</h1>
+    <p id="period">Loading…</p>
+  </header>
+
+  <label class="field">Line <select id="line"></select></label>
+  <label class="field">Trayecto <select id="tray"></select></label>
+  <div id="traysum" class="note"></div>
+  <div id="focus"></div>
+
+  <fieldset>
+    <legend>Time window</legend>
+    <label class="range">From <input type="range" id="from" step="60"> <span id="fromv" class="num"></span></label>
+    <label class="range">To <input type="range" id="to" step="60"> <span id="tov" class="num"></span></label>
+    <button type="button" id="whole">Whole recording</button>
+  </fieldset>
+
+  <fieldset id="layers">
+    <legend>Show</legend>
+    <label><input type="checkbox" data-show="api" checked> API route</label>
+    <label><input type="checkbox" data-show="fix" checked> Corrected route</label>
+    <label><input type="checkbox" data-show="stops" checked> Stops</label>
+    <label><input type="checkbox" data-show="km" checked> Kilometer marks</label>
+    <label><input type="checkbox" data-show="pos" checked> Positions</label>
+    <label><input type="checkbox" data-show="tracks" checked> Tracks</label>
+    <label><input type="checkbox" data-show="events"> Suspect events of all tracks</label>
+  </fieldset>
+
+  <fieldset id="distto">
+    <legend>Color positions by distance to</legend>
+    <label><input type="radio" name="dist" value="da" checked> API route</label>
+    <label><input type="radio" name="dist" value="dc"> Corrected route</label>
+  </fieldset>
+
+  <fieldset id="kinds">
+    <legend>Suspect when</legend>
+    <label><input type="checkbox" data-kind="jump" checked> <span id="k-jump">Delay jump</span></label>
+    <label><input type="checkbox" data-kind="off" checked> <span id="k-off">Off route</span></label>
+    <label><input type="checkbox" data-kind="switch" checked> <span id="k-switch">Trip change mid-route</span></label>
+    <p id="rule" class="note"></p>
+    <label><input type="checkbox" data-kind="tray"> <span id="k-tray">Trip on another trayecto</span></label>
+  </fieldset>
+
+  <div id="legend"></div>
+
+  <section>
+    <h2>Tracks</h2>
+    <div id="clsfilter" class="row"></div>
+    <table id="tracks"><thead><tr><th>Status</th><th>Track</th><th>Time</th><th class="r">Positions</th><th>Events</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <details id="overview">
+    <summary>All lines</summary>
+    <table><thead><tr><th>Line</th><th class="r">Positions</th><th class="r">Over 100 m from API route</th><th class="r">Stretches to check</th><th class="r">Suspect</th><th class="r">Unmatched</th><th class="r">Good</th></tr></thead><tbody></tbody></table>
+  </details>
+  <p class="note" id="about"></p>
+</aside>
+
+<main id="mapwrap">
+  <div id="map"></div>
+  <div id="panel" hidden>
+    <div class="ph">
+      <span id="pbadge"></span> <strong id="ptitle"></strong> <span id="psub" class="sub num"></span>
+      <span class="grow"></span>
+      <button type="button" id="pzoom">Zoom to track</button>
+      <button type="button" id="pclose" aria-label="Close">Close</button>
+    </div>
+    <div class="pb">
+      <div id="chart"></div>
+      <div id="evlist"></div>
+    </div>
+    <div id="tip" hidden></div>
+  </div>
+</main>
+</body>
+</html>

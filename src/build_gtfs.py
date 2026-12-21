@@ -135,7 +135,8 @@ def main():
                               ['feed_publisher_name', 'feed_publisher_url', 'feed_lang', 'feed_start_date', 'feed_end_date', 'feed_version', 'feed_contact_url']))
     z.close()
     print(f'{a.out}: {start} to {end}, routes {len(routes)}, stops {len(used)}, trips {len(trips)}, stop_times {len(stop_times)}, '
-          f'services {len(services)}, calendar_dates {len(cd)}, skipped {skipped}')
+          f'services {len(services)}, calendar_dates {len(cd)}, skipped {skipped}, corrected shapes {SH.OVERRIDES["applied"] or "none"}'
+          + (f', STALE corrections ignored (API shape changed): {SH.OVERRIDES["stale"]}' if SH.OVERRIDES['stale'] else ''))
 
 if __name__ == '__main__':
     main()

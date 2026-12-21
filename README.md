@@ -22,8 +22,8 @@ Both realtime feeds also exist as `.json`, and `/health` reports status.
 - The API has no holiday timetables: on holidays it returns the weekday timetable, and so does the feed. The printed timetables and the contract group holidays with Sundays ("Domingos e festivos"); the buses observed on the coming holidays will settle which one runs.
 - On line 1 the API lists 7 weekday departures twice, under two service ids with identical times. The feed keeps one of each pair: on 2026-12-21 one bus left at each of the 5 pairs recorded.
 - Fares cover five products. Line 2 (airport) has its own fare, which is not published, so it is left out. There is no accessibility data: the contract requires low-floor buses with ramps, but no published source confirms the buses in service.
-- The source has no trip ids, so realtime trips are inferred from position and delay. A check against buses seen leaving a terminal found the right trip 94 to 97% of the time (afternoons of 2026-12-21). Delays are estimates, and the current delay is applied to every remaining stop.
-- On line C1 the route geometry from the API leaves the road between 6.9 and 8.3 km into the lap, where no bus was seen, so realtime matching on C1 is weaker there.
+- Route shapes come from the API, except 6 stretches on lines L1, L6, C1, and C3 where every bus recorded on 2026-12-21 used another road; there the shape follows the recorded positions (`gtfs_parts/shapes/`). On the same day, buses on L3 and L8 skipped loops with scheduled stops (6 and 3 stops); the feed keeps the timetable's stops.
+- The source has no trip ids, so realtime trips are inferred from position and delay. A check against buses seen leaving a terminal found the right trip 93 to 96% of the time (afternoon of 2026-12-21). Delays are estimates, and the current delay is applied to every remaining stop. A bus running about one headway late can alternate between two departures.
 
 ## Updates
 

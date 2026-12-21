@@ -1,11 +1,15 @@
 """Route shapes per trayecto: data/shapes/ when it exists (the build), else shapes.txt of out/gtfs.zip (the realtime server,
 which then uses exactly the shapes of the feed it serves).
 
+Corrections: gtfs_parts/shapes/<trayecto>.json ({"points": [[lat, lon], ...], "api_md5": md5 of the data/shapes file it corrects,
+"changed": [[from m, to m], ...] of the API shape, "note": ...}) replaces the API shape in the build while the API shape is the one
+it was made for. A changed API shape makes the build ignore the correction (listed in OVERRIDES['stale']).
+
 shape(tray) -> (points [(lat, lon)], cumulative meters)
 stop_progress(tray, stop coords) -> progress in meters along the shape for each stop, monotone non-decreasing
 (search for each stop starts at the segment of the previous stop, so loops and repeated places stay in order).
 """
-import csv, io, json, math, os, bisect, zipfile
+import csv, hashlib, io, json, math, os, bisect, zipfile
 
 import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from home import HOME
@@ -13,10 +17,19 @@ LAT0, LON0 = 42.88, -8.54
 KX, KY = 111320 * math.cos(math.radians(LAT0)), 110540
 def xy(lat, lon): return ((lon - LON0) * KX, (lat - LAT0) * KY)
 
+OVERRIDES = {'applied': [], 'stale': []}
+
 def _raw():
-    d = f'{HOME}/data/shapes'
+    d, o = f'{HOME}/data/shapes', f'{HOME}/gtfs_parts/shapes'
     if os.path.isdir(d):
-        return {f[:-5]: [tuple(p) for p in json.load(open(f'{d}/{f}'))] for f in sorted(os.listdir(d)) if f.endswith('.json')}
+        raw = {f[:-5]: [tuple(p) for p in json.load(open(f'{d}/{f}'))] for f in sorted(os.listdir(d)) if f.endswith('.json')}
+        for f in sorted(os.listdir(o)) if os.path.isdir(o) else []:
+            if not f.endswith('.json') or f[:-5] not in raw: continue
+            ov = json.load(open(f'{o}/{f}'))
+            if ov.get('api_md5') == hashlib.md5(open(f'{d}/{f}', 'rb').read()).hexdigest():
+                raw[f[:-5]] = [tuple(p) for p in ov['points']]; OVERRIDES['applied'].append(f[:-5])
+            else: OVERRIDES['stale'].append(f[:-5])
+        return raw
     rows = {}
     for r in csv.DictReader(io.TextIOWrapper(zipfile.ZipFile(f'{HOME}/out/gtfs.zip').open('shapes.txt'), encoding='utf-8')):
         rows.setdefault(r['shape_id'], []).append((int(r['shape_pt_sequence']), float(r['shape_pt_lat']), float(r['shape_pt_lon'])))

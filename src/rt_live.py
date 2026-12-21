@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from google.protobuf.json_format import MessageToDict
 from google.transit import gtfs_realtime_pb2 as rt
 
-TK = T.Tracker(); LOCK = threading.Lock(); SEEN = set()
+TK = T.Tracker(); LOCK = threading.Lock(); SEEN = set(); ASG = [{}]
 STATE = {'polls': 0, 'last_poll': None, 'error': None}
 
 def poll_loop():
@@ -42,6 +42,7 @@ def poll_loop():
             if len(SEEN) > 50000: SEEN.clear()
             with LOCK:
                 TK.associate(obs, time.time())
+                ASG[0] = TK.assignment()            # once per poll: the tracker debounces trip changes over polls
                 for tr in TK.tracks:   # heading of the latest fix, for the feed
                     pass
             STATE.update(polls=STATE['polls'] + 1, last_poll=datetime.now(R.TZ).isoformat(timespec='seconds'), error=None)
@@ -56,7 +57,7 @@ def build():
         f.header.gtfs_realtime_version = '2.0'; f.header.incrementality = rt.FeedHeader.FULL_DATASET; f.header.timestamp = ts
     matched = anchored = active = layover = relaxed = 0
     with LOCK:
-        asg = TK.assignment()
+        asg = ASG[0]
         for tr in TK.tracks:
             if now - tr.last[0] > 180: continue
             active += 1
