@@ -18,7 +18,7 @@ Both realtime feeds also exist as `.json`, and `/health` reports status.
 ## Limits
 
 - Unofficial. Not published by the Concello or the operator.
-- Timetables run 2026-12-21 to 2027-06-30, taken from the API on sampled dates. The API has no holiday timetables, so holidays use the weekday timetable. Line 8 has a vacation timetable on 30 dates. Times are minutes in the source; stops after the first get +30 s.
+- Timetables run 2026-12-21 to 2027-12-31, the last date the API serves. They come from the API on sampled dates, with a summer timetable (July and August) on lines 1, 5, 6, 8, C1, C2, and C4. Line 8 follows the school calendar. The API has no holiday timetables, so holidays use the weekday timetable. Times are minutes in the source; stops after the first get +30 s.
 - Fares cover five products. Line 2 (airport) has its own fare, which is not published, so it is left out. There is no accessibility data.
 - The source has no trip ids, so realtime trips are inferred from position and delay. A check against buses seen leaving a terminal found the right trip 97% of the time (one afternoon, about 25 buses). Delays are estimates.
 
@@ -28,7 +28,8 @@ About an hour of API requests, 0.3 s apart.
 
 ```
 pip install gtfs-realtime-bindings
-python src/fetch_static.py && python src/fetch_week.py 2026-12-22 2026-12-22 && python src/fetch_week.py 2027-01-11 2027-01-17
+python src/fetch_static.py && python src/fetch_week.py 2026-12-22 2026-12-22
+python src/fetch_week.py 2027-01-11 2027-01-17 && python src/fetch_week.py 2027-07-12 2027-07-18
 python src/fetch_trayectos.py && python src/fetch_itinerarios.py && python src/fetch_horaspaso.py
 python src/build_gtfs.py        # out/gtfs.zip
 python src/rt_live.py 8090      # realtime server, polls every 5 s

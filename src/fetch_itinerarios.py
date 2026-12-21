@@ -21,9 +21,10 @@ for d in sorted({v['date'] for v in json.load(open(f'{HOME}/gtfs_parts/calendar/
                 todo.setdefault((t['codigoTrayecto'], sid), d)
 print(len(todo), 'requests', flush=True)
 os.makedirs(f'{BASE}/itinerario', exist_ok=True)
+cached = {os.path.basename(f).split('_')[1] for f in glob.glob(f'{BASE}/itinerario/*.json')}   # geometry is the same for every service of a trayecto
 for (tray, sid), d in sorted(todo.items()):
     p = f'{BASE}/itinerario/{d}_{tray}_{sid}.json'
-    if os.path.exists(p): continue
+    if os.path.exists(p) or tray in cached: continue
     try:
         r = req(f'{API}/Buskbus/ItinerarioServicioDetalle?codigoEmpresa=0001&IdModeloServicioDetalle={sid}&fecha={d}', tok=tok)
         json.dump(r, open(p, 'w'))

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Cache stop-by-stop pass times for every service in the cached timetables.
-Source: bus.stela.gal/wp-json/timebus/v1/horas-paso (public, no auth). Resumable, 0.3 s between requests.
+Source: Buskbus/ItinerarioServicioDetalle (app guest token), which accepts any date and returned the same stop times as the website's
+horas-paso (10,562 of 10,562 stop visits compared). The website route only accepts dates up to 90 days ahead. Resumable, 0.6 s between requests.
 Dates and services come from gtfs_parts/calendar/services.json."""
-import json, glob, os, time, urllib.request, urllib.parse
+import json, glob, os, time, urllib.request, urllib.error
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from home import HOME
@@ -25,23 +26,29 @@ for svc in cfg:
         todo.append((svc['date'], line, sid)); mine.add((line, sid))
     sets[svc['id']] = mine | base
 print(len(todo), 'requests', flush=True)
+API = 'https://webapi005.timebus.es/api'; UA = 'gtfs-test-builder/0.1 (non-commercial test)'
+def call(url, body=None, tok=None):
+    h = {'User-Agent': UA, 'Content-Type': 'application/json'}
+    if tok: h['Authorization'] = 'Bearer ' + tok
+    return json.load(urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode() if body else None, h), timeout=40))
+tok = call(API + '/v3/ventas/auth/invitado', {'codigoEmpresa': '0001', 'codigoTerminal': '0223'})['data']['token']
 done = 0
 for date, linea, sid in todo:
     p = f'{BASE}/horaspaso/{date}/{linea}_{sid}.json'
     if os.path.exists(p): continue
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    q = urllib.parse.urlencode({'linea': linea, 'fecha': date, 'servicio': sid})
-    for attempt in range(3):
+    for attempt in range(4):
         try:
-            req = urllib.request.Request(f'https://bus.stela.gal/wp-json/timebus/v1/horas-paso?{q}', headers={'User-Agent': 'gtfs-test-builder/0.1 (non-commercial test)'})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                data = r.read()
-            json.loads(data); open(p, 'wb').write(data); break
-        except Exception as e:
-            time.sleep(2 * (attempt + 1))
+            pts = call(f'{API}/Buskbus/ItinerarioServicioDetalle?codigoEmpresa=0001&IdModeloServicioDetalle={sid}&fecha={date}', tok=tok)['data']
+            stops = [{'codigo': x['codigoParada'], 'nombre': x.get('nombreParada', ''), 'hora': x['horaPaso']} for x in pts if x.get('codigoParada') and x.get('horaPaso')]
+            json.dump({'linea': linea, 'fecha': date, 'servicio': sid, 'paradas': stops}, open(p, 'w')); break
+        except urllib.error.HTTPError as e:
+            time.sleep(60 if e.code == 429 else 3 * (attempt + 1))
+        except Exception:
+            time.sleep(3 * (attempt + 1))
     else:
         print('failed', date, linea, sid, flush=True)
     done += 1
     if done % 100 == 0: print(done, flush=True)
-    time.sleep(0.3)
+    time.sleep(0.6)
 print('done', flush=True)
