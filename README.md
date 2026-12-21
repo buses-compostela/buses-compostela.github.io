@@ -32,7 +32,9 @@ python src/fetch_static.py && python src/fetch_week.py 2026-12-22 2026-12-22
 python src/fetch_week.py 2027-01-11 2027-01-17 && python src/fetch_week.py 2027-07-12 2027-07-18
 python src/fetch_trayectos.py && python src/fetch_itinerarios.py && python src/fetch_horaspaso.py
 python src/build_gtfs.py        # out/gtfs.zip
+python src/check_calendar.py out/gtfs.zip   # one timetable per line and day
 python src/rt_live.py 8090      # realtime server, polls every 5 s
+python src/check_rt.py          # live trip updates against the published zip
 ```
 
 `gtfs_parts/` holds the calendar, transfers, and fares used by the build.
