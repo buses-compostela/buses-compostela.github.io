@@ -3,9 +3,10 @@
 
 A background thread polls the public live endpoint every 5 s and appends every new fix to rec/vehicles-<date>.jsonl and feeds tracker.Tracker, which follows each
 bus through the day and scores candidate trips (see tracker.py). The feeds serve:
-- VehiclePositions: every tracked bus; trip descriptor only when the bus has an accepted trip, one bus per trip.
+- VehiclePositions: every tracked bus where it should be now (forecast.place); trip descriptor only when it has an accepted trip.
+  vehicle-positions-raw has the last reported positions and times instead.
 - TripUpdates: predicted delay at each remaining stop of the trips with a bus, and of the trips that leave within the hour (forecast.py).
-Endpoints: /gtfs.zip, /vehicle-positions.{pb,json}, /trip-updates.{pb,json}, /health
+Endpoints: /gtfs.zip, /vehicle-positions.{pb,json}, /vehicle-positions-raw.{pb,json}, /trip-updates.{pb,json}, /health
 Every ETA_EVERY s a second thread asks the app API for the minutes to the next bus at ETA_STOPS stops (what the app shows) and writes
 them, with this server's own prediction for the same stop and line, to rec/eta-<date>.jsonl (scored later by eta_eval.py).
 Run: python rt_live.py [port]
@@ -23,6 +24,8 @@ TK = T.Tracker(); LOCK = threading.Lock(); SEEN = {}; ASG = [{}]
 MODEL = None   # predict.Model, set at start up
 HISTORY_DAYS = 7
 STATE = {'polls': 0, 'last_poll': None, 'error': None}
+
+SHOWN = {}         # bus id -> (trip, progress) last published, for forecast.place
 
 STOP = threading.Event()
 LISTED = {}        # fix -> last poll that listed it, for note_parked()
@@ -85,10 +88,20 @@ def describe(trip, tid, day):
     trip.start_date = datetime.fromtimestamp(day, R.TZ).strftime('%Y%m%d')
     trip.schedule_relationship = rt.TripDescriptor.SCHEDULED
 
+def finish(vp, e, at):
+    """Copies a reported position to the feed vp, moved to its estimated place."""
+    raw = e.vehicle; p = vp.entity.add(id=e.id).vehicle; p.CopyFrom(raw)
+    p.position.latitude, p.position.longitude, p.timestamp = at.lat, at.lon, int(at.t)
+    if at.bearing is not None: p.position.bearing = at.bearing
+    if at.m is None or not raw.HasField('trip') or not raw.trip.trip_id: return
+    seq, prg = R.ST[raw.trip.trip_id], T.trip_prog(raw.trip.trip_id)[0]
+    nxt = max(raw.current_stop_sequence - 1, next((i for i, m in enumerate(prg) if m >= at.m), len(prg) - 1))
+    p.stop_id, p.current_stop_sequence = seq[nxt][0], nxt + 1
+
 def build():
     now = time.time(); ts = int(now)
-    vp, tu = rt.FeedMessage(), rt.FeedMessage()
-    for f in (vp, tu):
+    vp, raw, tu = rt.FeedMessage(), rt.FeedMessage(), rt.FeedMessage()
+    for f in (vp, raw, tu):
         f.header.gtfs_realtime_version = '2.0'; f.header.incrementality = rt.FeedHeader.FULL_DATASET; f.header.timestamp = ts
     matched = active = layover = relaxed = upcoming = 0
     with LOCK:
@@ -98,16 +111,19 @@ def build():
         if now - b.fix[0] > F.STALE: continue
         active += 1
         t, lat, lon, spd = b.fix
-        p = vp.entity.add(id=f'bus-{b.id}').vehicle
+        at = F.place(b, fc.get(b.trip), now, SHOWN)
+        e = raw.entity.add(id=f'bus-{b.id}'); p = e.vehicle
         p.position.latitude, p.position.longitude, p.position.speed = lat, lon, spd / 3.6
+        if b.hdg is not None and spd: p.position.bearing = b.hdg
         p.timestamp = int(t)
         p.trip.route_id = b.line
-        if not b.trip: continue
+        if not b.trip: finish(vp, e, at); continue
         matched += 1; layover += b.status == 'layover'; relaxed += b.status in ('relaxed', 'fallback')
         describe(p.trip, b.trip, fc[b.trip].day)
         nxt = fc[b.trip].nxt
         p.stop_id = R.ST[b.trip][nxt][0]; p.current_stop_sequence = nxt + 1
         if b.status == 'layover': p.current_status = rt.VehiclePosition.STOPPED_AT
+        finish(vp, e, at)
     for tid, f in fc.items():
         u = tu.entity.add(id=f'bus-{f.bus.id}' if f.bus else f'trip-{tid}').trip_update
         t = f.bus.fix[0] if f.bus else now
@@ -116,7 +132,8 @@ def build():
             x = u.stop_time_update.add(stop_sequence=i + 1, stop_id=R.ST[tid][i][0])
             x.arrival.delay = x.departure.delay = int(late)
         upcoming += f.bus is None
-    return vp, tu, dict(active=active, matched=matched, layover=layover, relaxed=relaxed, upcoming=upcoming)
+    for k in SHOWN.keys() - {b.id for b in bs}: del SHOWN[k]
+    return vp, raw, tu, dict(active=active, matched=matched, layover=layover, relaxed=relaxed, upcoming=upcoming)
 
 ETA_STOPS, ETA_EVERY = 50, 60
 
@@ -139,7 +156,7 @@ def eta_stops():
 
 def our_etas(now):
     """(stop, route) -> seconds until the earliest arrival predicted by this server's trip updates (at least -30 s)."""
-    _, tu, _ = build_cached(); out = {}
+    _, _, tu, _ = build_cached(); out = {}
     for e in tu.entity:
         u = e.trip_update; tid = u.trip.trip_id; seq = R.ST.get(tid)
         if not seq: continue
@@ -170,12 +187,13 @@ def eta_loop():
             STATE['eta_error'] = f'{type(e).__name__}: {e}'
         time.sleep(max(1.0, ETA_EVERY - (time.time() - t0)))
 
-_BUILD = {'t': 0.0, 'v': None}
+_BUILD = {'t': 0.0, 'v': None}; BUILDING = threading.Lock()
 def build_cached(ttl=2.0):
     """Build the feeds at most once per `ttl` seconds, whatever the number of readers."""
-    now = time.time()
-    if _BUILD['v'] is None or now - _BUILD['t'] > ttl: _BUILD['v'] = build(); _BUILD['t'] = now
-    return _BUILD['v']
+    with BUILDING:
+        now = time.time()
+        if _BUILD['v'] is None or now - _BUILD['t'] > ttl: _BUILD['v'] = build(); _BUILD['t'] = now
+        return _BUILD['v']
 
 class H(BaseHTTPRequestHandler):
     def do_HEAD(self): self._serve(True)
@@ -184,13 +202,13 @@ class H(BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path == '/gtfs.zip': body, ct = open(R.ZIP, 'rb').read(), 'application/zip'
         elif path == '/health':
-            _, _, st = build_cached(); st = dict(st); st.update(STATE); body, ct = json.dumps(st).encode(), 'application/json'
-        elif path in ('/vehicle-positions.pb', '/vehicle-positions.json', '/trip-updates.pb', '/trip-updates.json'):
-            vp, tu, _ = build_cached(); msg = vp if path.startswith('/vehicle') else tu
+            *_, st = build_cached(); st = dict(st); st.update(STATE); body, ct = json.dumps(st).encode(), 'application/json'
+        elif path in [f'/{n}.{x}' for n in ('vehicle-positions', 'vehicle-positions-raw', 'trip-updates') for x in ('pb', 'json')]:
+            vp, raw, tu, _ = build_cached(); msg = tu if path.startswith('/trip') else raw if '-raw' in path else vp
             if path.endswith('.pb'): body, ct = msg.SerializeToString(), 'application/x-protobuf'
             else: body, ct = json.dumps(MessageToDict(msg), indent=1).encode(), 'application/json'
         else: self.send_error(404); return
-        self.send_response(200); self.send_header('Content-Type', ct); self.send_header('Content-Length', str(len(body))); self.send_header('Cache-Control', 'public, max-age=5'); self.end_headers()
+        self.send_response(200); self.send_header('Content-Type', ct); self.send_header('Content-Length', str(len(body))); self.send_header('Cache-Control', 'no-cache'); self.end_headers()
         if not head: self.wfile.write(body)
     def log_message(self, *a): pass
 

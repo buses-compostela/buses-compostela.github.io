@@ -6,15 +6,15 @@ same code.
   GRACE s after the timetable it is given up, and apps show the timetable again.
 
 Tried on 2026-12-21 and -22 without a measurable gain: bounding a departure by the arrival of the bus expected to make it."""
-import collections
+import bisect, collections, math
 from datetime import datetime, timedelta
-import rt_server as R, tracker as T
+import rt_server as R, shapes as SH, tracker as T
 
 STALE = 180          # s without a new position: no longer a running bus
 HORIZON = 3600       # s
 GRACE = 600          # s: 90% of the departures seen left within 4 to 8 min (dep_check.py). Longer keeps saying "now" at first stops
 
-Bus = collections.namedtuple('Bus', 'id line tray fix trip delay status prog')      # fix: (t, lat, lon, km/h); trip may be None
+Bus = collections.namedtuple('Bus', 'id line tray fix trip delay status prog hdg')      # fix: (t, lat, lon, km/h); trip may be None
 Forecast = collections.namedtuple('Forecast', 'bus nxt delays day')  # bus None: not running yet. delays: s, at stop nxt and each later
 # one. day: POSIX time of the midnight that starts the trip's service day
 
@@ -26,7 +26,7 @@ def buses(tk, asg):
         h = tr.hyp.get(a[0]) if a else None
         # a trip still published after the tracker dropped its history keeps the bus's progress (a layover entry has none: 0)
         prog = h.prog if h else tr.lastprog.get(a[0].split('_')[1], 0.0) if a and a[4] != 'layover' else 0.0
-        out.append(Bus(tr.id, tr.line, tr.tray, tr.last, a and a[0], a and a[1], a and a[4], prog))
+        out.append(Bus(tr.id, tr.line, tr.tray, tr.last, a and a[0], a and a[1], a and a[4], prog, tr.hdg))
     return out
 
 def midnight(t): return datetime.fromtimestamp(t, R.TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
@@ -66,3 +66,41 @@ def forecast(model, bs, now, pretrip=True):
         _, times = model.times([s for s, _ in R.ST[tid]], P, sched, 0.0, now, d0, 0.0, True, now)
         out[tid] = Forecast(None, 0, [x - d0 - sched[i] for i, x in enumerate(times)], d0)
     return out
+
+# Where a bus is now. A moving bus reports every 24 s (median) and at least once a minute, so its last position is 25 s old on average
+# and it stands still in a viewer in between. The shown position moves on along the route so as to pass each stop when the trip update
+# says. On 2026-12-21 and -22 it was 50 m from the real one on average, the last reported one 90 to 100 m.
+AHEAD = 60           # s: a bus silent for longer is not moved on
+ON_ROUTE = 50        # m from the route: farther away, the reported position is shown
+HOLD = 150           # m: a bus shown too far ahead waits there for the next positions instead of moving back
+
+Place = collections.namedtuple('Place', 'lat lon bearing t m')       # t: the time it is for; m: progress on the trip, None as reported
+
+def point(tray, m):
+    """(lat, lon, bearing) at a progress of the route."""
+    pts, cum = SH.shape(tray)
+    i = min(max(bisect.bisect_right(cum, m) - 1, 0), len(pts) - 2)
+    (la, lo), (lb, lp) = pts[i], pts[i + 1]
+    u = max(0.0, min(1.0, (m - cum[i]) / (cum[i + 1] - cum[i])))
+    (ax, ay), (bx, by) = T.xy(la, lo), T.xy(lb, lp)
+    return la + u * (lb - la), lo + u * (lp - lo), math.degrees(math.atan2(bx - ax, by - ay)) % 360
+
+def place(b, f, now, shown):
+    """The bus's Place now. f: its Forecast or None; shown: {bus id: (trip, progress)} of the last call, updated here."""
+    t, lat, lon, spd = b.fix
+    raw = Place(lat, lon, b.hdg if spd else None, t, None)
+    before = shown.pop(b.id, None)
+    if not f or b.status == 'layover': return raw
+    prg, sched = T.trip_prog(b.trip); tray = b.trip.split('_')[1]
+    if b.prog < prg[0] + 40: return raw             # waiting to leave
+    la, lo, _ = point(tray, b.prog)
+    (ax, ay), (bx, by) = T.xy(lat, lon), T.xy(la, lo)
+    if math.hypot(ax - bx, ay - by) > ON_ROUTE: return raw
+    until = max(t, min(now, t + AHEAD)); m, at = b.prog, t
+    for i, late in enumerate(f.delays, f.nxt):
+        t1, m1 = f.day + sched[i] + late, max(m, prg[i])
+        if until < t1: m += (m1 - m) * (until - at) / (t1 - at); break
+        m, at = m1, max(at, t1)
+    if before and before[0] == b.trip and 0 < before[1] - m <= HOLD: m = before[1]
+    shown[b.id] = (b.trip, m)
+    return Place(*point(tray, m), until, m)

@@ -8,7 +8,7 @@ GTFS and GTFS-Realtime for the urban buses of Santiago de Compostela (STELA), bu
 | Vehicle positions | https://manueldeprada.com/stela-gtfs-rt/vehicle-positions.pb |
 | Trip updates | https://manueldeprada.com/stela-gtfs-rt/trip-updates.pb |
 
-Both realtime feeds also exist as `.json`, and `/health` reports status.
+Both realtime feeds also exist as `.json`, and `/health` reports status. Buses report every 24 s (median), so vehicle positions are estimates of where each bus is now along its route. `vehicle-positions-raw.pb` has the last reported positions.
 
 ## Licence
 

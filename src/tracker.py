@@ -61,6 +61,7 @@ class Hyp:
 
 class Track:
     _n = 0
+    hdg = None       # last reported heading, degrees
     def __init__(s, line, tray, t, lat, lon, spd):
         Track._n += 1; s.id = Track._n
         s.line, s.tray = line, tray
@@ -107,10 +108,10 @@ class Tracker:
             assigned[oi] = tr; taken.add(tr.id)
         for oi, o in enumerate(obs):
             if oi in assigned:
-                tr = assigned[oi]; tr.tray = o['tray']; tr.pts.append((o['t'], o['lat'], o['lon'], o['spd']))
+                tr = assigned[oi]; tr.tray = o['tray']; tr.hdg = o.get('hdg'); tr.pts.append((o['t'], o['lat'], o['lon'], o['spd']))
                 self.step(tr, o)
             else:
-                tr = Track(o['line'], o['tray'], o['t'], o['lat'], o['lon'], o['spd']); self.tracks.append(tr)
+                tr = Track(o['line'], o['tray'], o['t'], o['lat'], o['lon'], o['spd']); self.tracks.append(tr); tr.hdg = o.get('hdg')
                 self.step(tr, o)
         self.tracks = [t for t in self.tracks if t_poll - t.last[0] <= 900]
 
