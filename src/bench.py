@@ -14,8 +14,9 @@ The truth never uses the tracker or the predictions: it comes from the recorded 
 3. Trips: for buses seen leaving a first stop when only one scheduled departure fits, is that the trip the tracker says?
 4. Causes: which errors come from the travel time of the right bus, and which from another bus.
 Usage: bench.py prepare DAY [--history DAY ...] | tune DAY FROM_HOUR | run DAY [DAY ...] [--since HOUR] [--save FILE]
-       bench.py compare FILE_BEFORE FILE_AFTER      (paired, the same cases, with a confidence interval)"""
-import bisect, collections, gzip, json, math, os, pickle, random, sys, zipfile
+       bench.py compare FILE_BEFORE FILE_AFTER      (paired, the same cases, with a confidence interval)
+       bench.py cv DAY:FROM-TO [DAY:FROM-TO ...]    (settings chosen without the block or day they are scored on)"""
+import bisect, collections, concurrent.futures, gzip, json, math, os, pickle, random, sys, zipfile
 from datetime import datetime, timedelta
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from home import HOME
@@ -161,8 +162,9 @@ def next_buses(fc, want, now, first):
             if eta >= -30 and (k not in out or eta < out[k][0]): out[k] = (eta, tid, f)
     return out
 
-def run(day, params=None, since=0, rides=True, until=24, **options):
-    """Predictions of one day with the given model parameters. Returns (stop rows, ride rows)."""
+def run(day, params=None, since=0, rides=True, until=24, starts=False, **options):
+    """Predictions of one day with the given model parameters. Returns (stop rows, ride rows). starts: also ask about every first stop of
+    a route (rows with extra=True, no app); the app was asked about 50 stops, of which few are first stops."""
     model = P.Model(SHAPES, STOPS, params)
     t0 = midnight(next(e[1] for e in day.stream if e[0] == 'query')) + since * 3600
     t1 = t0 + (until - since) * 3600
@@ -192,13 +194,16 @@ def run(day, params=None, since=0, rides=True, until=24, **options):
             _, now, buses, queries = e
             if not t0 <= now < t1: continue
             want = {(q['stop'], q['line']) for q in queries}
+            if starts:
+                more = sorted(day.truth.first - want); want |= set(more)
+                queries = queries + [dict(stop=a, line=b, op_min=None, op_time=None, ours_s=None, extra=True) for a, b in more]
             fcs = {'current': F.forecast(None, buses, now), 'new': F.forecast(model, buses, now, **options)}
             pred = {s: next_buses(fc, want, now, day.truth.first) for s, fc in fcs.items()}
             for q in queries:
                 k = (q['stop'], q['line'])
                 a = day.truth.next(k, now)
                 if a is None: continue
-                r = dict(now=now, stop=k[0], line=k[1], actual=a - now, first=k in day.truth.first, timetable=timetable(k, now), logged=q['ours_s'],
+                r = dict(now=now, stop=k[0], line=k[1], actual=a - now, first=k in day.truth.first, extra='extra' in q, timetable=timetable(k, now), logged=q['ours_s'],
                          app=None if q['op_min'] is None else ts(q['op_time'] or q['t']) + 60 * q['op_min'] - now)
                 for s, fc in fcs.items():
                     r[s] = pred[s][k][0] if k in pred[s] else None
@@ -316,12 +321,13 @@ def ablations(day, since, until=24):
         out[name] = dict(stops=stats(S, 'new_feed'), rides=stats(X, 'new'))
     return out
 
-def report(day, S, X, since=0):
+def report(day, S, X, since=0, starts=()):
     print('SEEN while choosing settings: not evidence that a change works' if day.day in SEEN_DAYS else 'clean day')
     show('Riders, all', S, SCORED)
     for lo, hi in ((0, 5), (5, 10), (10, 20), (20, 60)):
         show(f'Riders, bus came {lo}-{hi} min later', [r for r in S if (lo * 60 if lo else -1e9) <= r['actual'] < hi * 60], ['app', 'new_feed'])
     show('Riders, first stop of a route (departures)', [r for r in S if r['first']], SCORED)
+    if starts: show('Every first stop of a route', starts, SCORED[1:])
     for lo, hi in ((1, 2), (3, 5), (6, 10), (11, 20), (21, 99)):
         show(f'Rides, {lo}-{hi} stops ahead', [r for r in X if lo <= r['ahead'] <= hi], ['current', 'new'])
     t = trips(day, since); n = sum(t['total'].values())
@@ -369,6 +375,49 @@ def tune(day, since, rounds=2):
             print(k, '->', best[k], round(score, 2), flush=True)
     print('best', score, best)
 
+GRACES, LINGERS = [0, 180, 300, 900, 1200], [900, 1200, 1800]        # s, for forecast.GRACE and LINGER
+
+def cv_scores(job):
+    """{(view, half hour): [sum of capped errors, cases]} of each setting on one day. A setting is a tuple of (name, value)."""
+    spec, settings = job
+    d, hours = spec.split(':'); since, until = map(float, hours.split('-')); day, out, usual = Day(d), {}, (F.GRACE, F.LINGER)
+    for x in settings:
+        params = dict(x); F.GRACE = params.pop('grace', usual[0]); F.LINGER = max(F.GRACE, params.pop('linger', usual[1]))
+        c = out[x] = collections.defaultdict(lambda: [0, 0])
+        for r in run(day, params, since, rides=False, until=until, starts=True)[0]:
+            e = 600 if r['new_feed'] is None else min(600, abs(r['new_feed'] - r['actual']))
+            for v in ['riders'] * (not r['extra']) + ['first stops'] * r['first']:
+                k = c[(v, d, int(r['now'] // 1800))]; k[0] += e; k[1] += 1
+        out[x] = dict(c)
+    return out
+
+def cv(specs, block=4):
+    """Cross-validation over recorded days. Each setting that differs from the current ones in one value competes. For every held-out
+    block (2 h, or a day) the best one on the rest is scored on it; the sum says what choosing on such data is worth on other data.
+    Predictions never use later fixes, whichever block is scored."""
+    now = (); settings = [now] + [((k, v),) for k, vs in GRID.items() for v in vs if v != P.P[k]] + [(('grace', g),) for g in GRACES] + [(('linger', g),) for g in LINGERS]
+    jobs = [(s, settings[i::6]) for s in specs for i in range(6)]
+    E = collections.defaultdict(dict)
+    with concurrent.futures.ProcessPoolExecutor(max(1, min(12, (os.cpu_count() or 2) - 2))) as ex:
+        for part in ex.map(cv_scores, jobs):
+            for x, c in part.items(): E[x].update(c)
+    rnd = random.Random(0); name = lambda x: ', '.join(f'{k} {v}' for k, v in x) or 'current'
+    for view in ('riders', 'first stops'):
+        keys = [k for k in E[now] if k[0] == view]; mean = lambda x, ks: sum(E[x][k][0] for k in ks) / sum(E[x][k][1] for k in ks)
+        def change(pick):
+            v = [(E[pick(k)][k][0] - E[now][k][0], E[now][k][1]) for k in keys]; f = lambda s: sum(a for a, _ in s) / sum(n for _, n in s)
+            b = sorted(f(rnd.choices(v, k=len(v))) for _ in range(2000))
+            return f'{f(v):+5.1f} s (95% {b[50]:+.1f} to {b[1949]:+.1f})'
+        print(f'\n{view}: {sum(E[now][k][1] for k in keys)} cases, capped mean {mean(now, keys):.1f} s with the current settings')
+        for what, fold in (('2 h block', lambda k: (k[1], k[2] // block)), ('day', lambda k: k[1])):
+            folds = {fold(k) for k in keys}
+            if len(folds) < 2: continue
+            best = {f: min(settings, key=lambda x: mean(x, [k for k in keys if fold(k) != f])) for f in folds}
+            print(f'  chosen without the {what}: {change(lambda k: best[fold(k)])}  {dict(collections.Counter(map(name, best.values())))}')
+        days = sorted({k[1] for k in keys})
+        for x in sorted(settings[1:], key=lambda x: mean(x, keys)):
+            print(f'  {name(x):16s} {change(lambda k: x)}  by day', *(f'{mean(x, z) - mean(now, z):+.1f}' for z in ([k for k in keys if k[1] == d] for d in days)))
+
 if __name__ == '__main__':
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == 'prepare':
@@ -376,6 +425,7 @@ if __name__ == '__main__':
         prepare(args[0], args[i + 1:])
     elif cmd == 'tune': tune(Day(args[0]), float(args[1]))
     elif cmd == 'compare': compare(*args[:2])
+    elif cmd == 'cv': cv(args)
     elif cmd == 'run':
         opt = {}
         for o in ('--save', '--since'):
@@ -384,7 +434,7 @@ if __name__ == '__main__':
         for d in args:
             print(f'\n===== {d}')
             day = Day(d); S, X = run(day, since=since); kept += S
-            report(day, S, X, since)
+            report(day, S, X, since, [r for r in run(day, since=since, rides=False, starts=True)[0] if r['first']])
             print('jitter s', {k: round(jitter(S, k)) for k in ('app', 'current_feed', 'new_feed')})
             if '--save' in opt: continue
             for name, v in ablations(day, since).items():

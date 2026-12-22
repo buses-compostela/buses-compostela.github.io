@@ -13,6 +13,7 @@ import rt_server as R, shapes as SH, tracker as T
 STALE = 180          # s without a new position: no longer a running bus
 HORIZON = 3600       # s
 GRACE = 600          # s: 90% of the departures seen left within 4 to 8 min (dep_check.py). Longer keeps saying "now" at first stops
+LINGER = GRACE       # s: later stops keep an overdue trip until then. 1200 is to be tested on 2026-12-23 (bench.py cv, linger)
 
 Bus = collections.namedtuple('Bus', 'id line tray fix trip delay status prog hdg')      # fix: (t, lat, lon, km/h); trip may be None
 Forecast = collections.namedtuple('Forecast', 'bus nxt delays day')  # bus None: not running yet. delays: s, at stop nxt and each later
@@ -44,7 +45,7 @@ _days = {}
 def departures(now):
     """[(departure, trip, midnight of its service day)] of the service days within reach: two around midnight."""
     out = []
-    for day in sorted({datetime.fromtimestamp(t, R.TZ).date() for t in (now - GRACE, now + HORIZON)}):
+    for day in sorted({datetime.fromtimestamp(t, R.TZ).date() for t in (now - LINGER, now + HORIZON)}):
         if day not in _days:
             for old in [k for k in _days if k < day - timedelta(days=1)]: del _days[old]
             d = datetime(day.year, day.month, day.day, tzinfo=R.TZ); d0 = d.timestamp()
@@ -61,10 +62,11 @@ def forecast(model, bs, now, pretrip=True):
     if model is None or not pretrip: return out
     left = {b.trip for b in bs if b.trip and b.prog > T.START_M}       # also of buses that stopped reporting
     for t, tid, d0 in departures(now):
-        if tid in out or tid in left or not now - GRACE <= t <= now + HORIZON: continue
+        if tid in out or tid in left or not now - LINGER <= t <= now + HORIZON: continue
         P, sched = T.trip_prog(tid)
         _, times = model.times([s for s, _ in R.ST[tid]], P, sched, 0.0, now, d0, 0.0, True, now)
-        out[tid] = Forecast(None, 0, [x - d0 - sched[i] for i, x in enumerate(times)], d0)
+        nxt = int(t < now - GRACE)       # long overdue: the first stop goes back to the timetable
+        out[tid] = Forecast(None, nxt, [x - d0 - sched[i] for i, x in enumerate(times)][nxt:], d0)
     return out
 
 # Where a bus is now. A moving bus reports every 24 s (median) and at least once a minute, so its last position is 25 s old on average
