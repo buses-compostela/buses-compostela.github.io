@@ -45,6 +45,7 @@ python src/rt_live.py 8090      # realtime server, polls every 5 s
 python src/check_rt.py          # live trip updates against the published zip
 python src/holiday_check.py rec/vehicles-2026-12-25.jsonl   # which timetable the buses ran
 python src/bench.py prepare 2026-12-22 --history 2026-12-21 && python src/bench.py run 2026-12-22   # predictions and trips, scored
+python src/place_eval.py 2026-12-22 8 9.5 2026-12-21         # published bus positions against the real ones
 python src/eta_eval.py 2026-12-22                             # app and live predictions against passes
 STELA_HOME=. python src/restart_test.py 2026-12-22 2026-12-21  # realtime server restarts without losing buses
 ```
