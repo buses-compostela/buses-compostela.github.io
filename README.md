@@ -46,6 +46,10 @@ python src/check_rt.py          # live trip updates against the published zip
 python src/holiday_check.py rec/vehicles-2026-12-25.jsonl   # which timetable the buses ran
 python src/eval_tracker.py rec/vehicles-2026-12-22.jsonl    # tracker accuracy and stability on a recording
 python src/bench.py prepare 2026-12-22 --history 2026-12-21 && python src/bench.py run 2026-12-22   # arrival prediction scores
+python src/eta_eval.py 2026-12-22                             # app and live predictions against passes
+STELA_HOME=. python src/restart_test.py 2026-12-22 2026-12-21  # realtime server restarts without losing buses
 ```
+
+The realtime server predicts from the time buses took between stops (`src/predict.py`), learned from the positions it records. It saves its state so that a restart continues where it stopped. `bench.py`, `eta_eval.py` and `restart_test.py` need recordings under `rec/`.
 
 `gtfs_parts/` holds the fares and the holiday list.
