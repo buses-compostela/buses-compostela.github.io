@@ -99,7 +99,7 @@ def main():
                 if len(seq) < 2 or not SH.shape(tray): skipped += 1; continue
                 prog = SH.stop_progress(tray, [(stops[c][1], stops[c][2]) for c, _ in seq])
                 desc = tray_info.get(tray, {}).get('descripcion', '')
-                tid = f'{l}_{tray}_{sid}_{trip_service[(l, sid)]}'
+                tid = f'{l}_{tray}_{sid}'   # stable across rebuilds: the service name changes as dates pass
                 trips.append([l, trip_service[(l, sid)], tid, desc.split(' - ')[-1].strip() if desc else stops[seq[-1][0]][0], dirs.get(tray, ''), tray])
                 for i, ((c, _), t, p) in enumerate(zip(seq, refine([t for _, t in seq]), prog), 1):
                     stop_times.append([tid, fmt(t), fmt(t), c, i, round(p, 1)]); used.add(c)

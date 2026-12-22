@@ -27,13 +27,13 @@ Both realtime feeds also exist as `.json`, and `/health` reports status.
 
 ## Updates
 
-A GitHub Actions workflow (`.github/workflows/update.yml`) runs every night:
+A GitHub Actions workflow (`.github/workflows/update.yml`) runs every day at 17:15 UTC, before Transitous fetches feeds for its nightly import:
 
 1. `src/update.py` keeps `data/`, a compact copy of the API responses, current. Each run fetches every line's timetable for the next 10 days and for one day in 21 of the rest, probes past the last served date, and rescans a line on every date when its timetable changes. Pass times are rechecked for one service in 28. About 650 requests, 0.55 s apart.
 2. `src/build_gtfs.py` builds the zip. `src/services.py` turns the per-date timetables into GTFS services.
 3. When the service differs from the published zip (`src/compare.py`), or the published feed starts more than 28 days earlier, `src/qa.py` checks the zip (every line and date against the API, MobilityData validator without errors, Transitous's `gtfsclean` dropping no trips), and the workflow commits and deploys it.
 
-The realtime server checks for a new zip every 15 minutes and restarts with it (`deploy/`), because trip ids change with the services.
+The realtime server checks for a new zip every 15 minutes and restarts with it (`deploy/`). Trip ids are line, trayecto, and API service id, so they change only when the API's timetables do.
 
 Locally (`gtfs-realtime-bindings` is needed for the realtime scripts only):
 

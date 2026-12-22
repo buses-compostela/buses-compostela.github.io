@@ -40,8 +40,7 @@ def load_gtfs():
         st.setdefault(r['trip_id'], []).append((r['stop_id'], h * 3600 + m * 60 + s))
     index = {}  # (line, trayecto) -> [trip ids]
     for tid, t in trips.items():
-        _, tray, _, _ = tid.split('_', 3)
-        index.setdefault((t['route_id'], tray), []).append(tid)
+        index.setdefault((t['route_id'], tid.split('_')[1]), []).append(tid)
     return stops, cal, trips, st, index
 
 STOPS, CAL, TRIPS, ST, INDEX = load_gtfs()

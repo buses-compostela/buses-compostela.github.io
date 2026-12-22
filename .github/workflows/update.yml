@@ -3,7 +3,7 @@ name: update
 # so the feed start follows the date). A push made with GITHUB_TOKEN does not start pages.yml, so this workflow deploys Pages itself.
 on:
   schedule:
-    - cron: '15 1 * * *'   # before Transitous's imports (02:30 UTC and 05:00 Berlin), so the zip and the realtime ids move first
+    - cron: '15 17 * * *'   # before Transitous fetches feeds for its nightly import (import config written about 23:00 UTC); GitHub can start a scheduled run hours late
   workflow_dispatch:
     inputs:
       full:
@@ -39,7 +39,8 @@ jobs:
       - name: Decide
         id: decide
         run: |
-          if [ "${{ inputs.force }}" != true ] && python src/compare.py site/gtfs.zip out/gtfs.zip --max-age 28; then echo publish=false; else echo publish=true; fi >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.force }}" != true ] && python src/compare.py site/gtfs.zip out/gtfs.zip --max-age 28; then p=false; else p=true; fi
+          echo "publish=$p" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4
         if: steps.decide.outputs.publish == 'true'
         with:
