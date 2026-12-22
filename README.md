@@ -44,6 +44,7 @@ python src/qa.py out/gtfs.zip --validator gtfs-validator-cli.jar --gtfsclean gtf
 python src/rt_live.py 8090      # realtime server, polls every 5 s
 python src/check_rt.py          # live trip updates against the published zip
 python src/holiday_check.py rec/vehicles-2026-12-25.jsonl   # which timetable the buses ran
+python src/eval_tracker.py rec/vehicles-2026-12-22.jsonl    # tracker accuracy and stability on a recording
 ```
 
 `gtfs_parts/` holds the fares and the holiday list.
