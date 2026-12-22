@@ -70,6 +70,9 @@ def project(shape, x, y):
     if run: out.append(run[0])
     return [m for _, m in out]
 
+class Chain(list):
+    last = None      # (stop index, time) of its latest pass, kept by predict.Model
+
 class Chainer:
     """Chains fixes one at a time (in the order they arrive). Each chain is a list of (t, progress m, speed m/s, x, y)."""
     def __init__(self, shapes):
@@ -97,7 +100,7 @@ class Chainer:
                     if best is None or cost < best[0]: best = (cost, c, max(m, m0))
         if best:
             best[1].append((t, best[2], spd, x, y)); return best[1], True
-        live.append([(t, cand[0], spd, x, y)])
+        live.append(Chain([(t, cand[0], spd, x, y)]))
         x0, y0, m0 = self.shapes[tray][0]
         if m0 + DEP < cand[0] <= m0 + 800:       # first seen just after leaving: find the fix where it stood at the start
             for t1, x1, y1, v1 in reversed(stood):

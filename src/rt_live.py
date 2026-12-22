@@ -10,7 +10,7 @@ Every ETA_EVERY s a second thread asks the app API for the minutes to the next b
 them, with this server's own prediction for the same stop and line, to rec/eta-<date>.jsonl (scored later by eta_eval.py).
 Run: python rt_live.py [port]
 """
-import glob, gzip, json, os, sys, threading, time, urllib.request, zipfile
+import glob, gzip, json, os, pickle, signal, sys, threading, time, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import api as A, rt_server as R, tracker as T, predict as P
 from arrivals import load_feed
@@ -24,8 +24,11 @@ MODEL = None   # predict.Model, set at start up
 HISTORY_DAYS = 7
 STATE = {'polls': 0, 'last_poll': None, 'error': None}
 
+STOP = threading.Event()
+
 def poll_loop():
-    while True:
+    saved = time.time()
+    while not STOP.is_set():
         try:
             req = urllib.request.Request(R.LIVE, headers={'User-Agent': R.UA})
             with urllib.request.urlopen(req, timeout=20) as r: vs = json.load(r)['data']['vehiculos']
@@ -46,12 +49,14 @@ def poll_loop():
             with LOCK:
                 TK.associate(obs, time.time())
                 ASG[0] = TK.assignment()            # once per poll: the tracker debounces trip changes over polls
+                if rec: STATE['last_fix_poll'] = nowd.isoformat(timespec='seconds')
                 if MODEL:
                     for o in obs: MODEL.fix(o['line'], o['tray'], o['t'], o['lat'], o['lon'], o['spd'])
             STATE.update(polls=STATE['polls'] + 1, last_poll=datetime.now(R.TZ).isoformat(timespec='seconds'), error=None)
         except Exception as e:
             STATE['error'] = f'{type(e).__name__}: {e}'
-        time.sleep(5)
+        if time.time() - saved > SAVE_EVERY: save_state(); saved = time.time()
+        STOP.wait(5)
 
 def running(now):
     """Buses the tracker holds with a trip: (track, (trip, delay, anchored, margin, status), progress m on the trip)."""
@@ -203,31 +208,98 @@ def feed():
     shapes, stops = load_feed(zipfile.ZipFile(R.ZIP))
     return stops, shapes
 
-def preload():
-    """Replay today's recorded fixes (rec/vehicles-<date>.jsonl) so identities carry over from earlier in the day."""
-    f = f'{R.ROOT}/rec/vehicles-{datetime.now(R.TZ).date()}.jsonl'
+# Saved state: what the tracker and the model hold, so that a restart continues where it stopped.
+STATE_VERSION, SAVE_EVERY, TRACK_HISTORY = 1, 60, 7200
+SAVE_LOCK = threading.Lock()
+
+def state_file(): return f'{R.ROOT}/rec/state.pkl'
+
+def save_state():
+    try:
+        with SAVE_LOCK:
+            with LOCK:
+                if not STATE.get('last_fix_poll'): return
+                blob = pickle.dumps(dict(version=STATE_VERSION, poll=STATE['last_fix_poll'], tk=TK, tracks=T.Track._n, asg=ASG[0],
+                                         model=MODEL, seen=SEEN), protocol=pickle.HIGHEST_PROTOCOL)
+            with open(state_file() + '.tmp', 'wb') as fh: fh.write(blob)
+            os.replace(state_file() + '.tmp', state_file())
+    except Exception as e:
+        print(f'state not saved: {type(e).__name__}: {e}', flush=True)
+
+def restore_state(now):
+    """Takes over the saved state if it is from today, or younger than the tracker keeps a bus. Returns its last poll or None.
+    The file is written by this service only, into its own recording folder."""
+    global TK, MODEL, SEEN
+    try:
+        with open(state_file(), 'rb') as fh: s = pickle.load(fh)
+        t = datetime.fromisoformat(s['poll'])
+        if s['version'] != STATE_VERSION or (t.date() != now.date() and now.timestamp() - t.timestamp() > 900): return None
+        stops, shapes = feed()
+        TK, SEEN, T.Track._n = s['tk'], s['seen'], s['tracks']
+        TK.cand_cache.clear()
+        for tr in TK.tracks:            # a newer feed may have dropped trips
+            tr.hyp = {k: v for k, v in tr.hyp.items() if k in R.ST}
+        for d in (getattr(TK, '_pub', {}), s['asg']):
+            for k in [k for k, e in d.items() if e and e[0] not in R.ST]: del d[k]
+        ASG[0] = s['asg']
+        MODEL = s['model']
+        if MODEL: MODEL.attach(shapes, stops)
+        STATE['last_fix_poll'] = s['poll']
+        return s['poll']
+    except FileNotFoundError: return None
+    except Exception as e:
+        print(f'saved state not used: {type(e).__name__}: {e}', flush=True)
+        TK, MODEL, SEEN = T.Tracker(), None, set(); ASG[0] = {}
+        return None
+
+def preload(since=None, now=None):
+    """Replays today's recorded fixes after the poll `since` (all of them for None) so identities carry over. Without a saved state
+    the tracker only needs the last TRACK_HISTORY s (longer than a trip); the model takes the whole day."""
+    now = now or datetime.now(R.TZ)
+    f = f'{R.ROOT}/rec/vehicles-{now.date()}.jsonl'
     if not os.path.exists(f): return 0
     polls = {}
-    for l in open(f):
-        r = json.loads(l); polls.setdefault(r['poll'], []).append(r)
+    with open(f) as fh:
+        for r in json_lines(fh):
+            if since is None or r['poll'] > since: polls.setdefault(r['poll'], []).append(r)
+    order = sorted(polls)
     n = 0
-    for poll in sorted(polls):
+    for j, poll in enumerate(order):
         obs = []
         for r in polls[poll]:
             SEEN.add((r['line'], r['pos_time'], r['lat'], r['lon'])); n += 1
             obs.append(dict(line=r['line'], tray=r['tray'], lat=r['lat'], lon=r['lon'], spd=r['spd'] or 0, hdg=r['hdg'] or 0,
                             t=datetime.fromisoformat(r['pos_time']).replace(tzinfo=R.TZ).timestamp()))
-        TK.associate(obs, datetime.fromisoformat(poll).timestamp())
+        tp = datetime.fromisoformat(poll).timestamp()
         if MODEL:
             for o in obs: MODEL.fix(o['line'], o['tray'], o['t'], o['lat'], o['lon'], o['spd'])
+        if since is not None or now.timestamp() - tp <= TRACK_HISTORY:
+            TK.associate(obs, tp)
+            if since is not None or j >= len(order) - 10: ASG[0] = TK.assignment()     # warms the debounce of published trips
+        STATE['last_fix_poll'] = poll
     return n
+
+def start():
+    """Saved state plus the fixes since, or else the history of earlier days plus today's recording."""
+    global MODEL
+    t0 = time.time()
+    since = restore_state(datetime.now(R.TZ))
+    if since is None or MODEL is None:
+        try: MODEL = load_model()
+        except Exception as e: print(f'no travel-time model, repeating the delay: {type(e).__name__}: {e}', flush=True)
+    n = preload(since)
+    print(f'{"restored state of " + since if since else "no saved state"}; replayed {n} fixes; ready in {time.time() - t0:.1f} s', flush=True)
 
 if __name__ == '__main__':
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8090
-    try: MODEL = load_model()
-    except Exception as e: print(f'no travel-time model, repeating the delay: {type(e).__name__}: {e}', flush=True)
-    print('preloaded fixes:', preload(), flush=True)
+    start()
+    server = ThreadingHTTPServer(('127.0.0.1', port), H)
+    def stop(*_):
+        STOP.set(); threading.Thread(target=server.shutdown, daemon=True).start()
+    signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGINT, stop)
     threading.Thread(target=poll_loop, daemon=True).start()
     threading.Thread(target=eta_loop, daemon=True).start()
     print(f'serving on http://127.0.0.1:{port}', flush=True)
-    ThreadingHTTPServer(('127.0.0.1', port), H).serve_forever()
+    server.serve_forever()
+    save_state()
+    print('state saved, stopped', flush=True)

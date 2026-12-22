@@ -27,20 +27,31 @@ class Model:
         self.obs = collections.defaultdict(list)     # (stop a, stop b) -> [(end time, duration)], by end time
         self.med = {}
         self.recent = collections.deque()            # (end time, duration, expected then) over the last window
-        self.seen_pass = {}                          # id(chain) -> (stop index, time)
         self.fit = [0, 0.0, 0.0, 0.0, 0.0]           # n, sum x, sum y, sum xx, sum xy of (length, duration)
         self.a, self.b = 15.0, 0.15                  # prior s and s/m until there is data (about 24 km/h plus 15 s)
+
+    def __getstate__(self):
+        """Everything learned, without the feed's shapes and stops: attach() puts the current ones back."""
+        d = dict(self.__dict__, stops=None)
+        d['chainer'] = dict(self.chainer.__dict__, shapes=None)
+        return d
+
+    def __setstate__(self, d):
+        ch = Chainer(None); ch.__dict__.update(d.pop('chainer'))
+        self.__dict__.update(d, chainer=ch)
+
+    def attach(self, shapes, stops):
+        self.chainer.shapes, self.stops = shapes, stops
+        self.p = dict(P)
 
     def fix(self, line, tray, t, lat, lon, spd_kmh):
         c, extended = self.chainer.add(line, tray, t, lat, lon, spd_kmh)
         if not extended: return
         S = self.stops.get((line, tray), [])
         for i, tp in passes(c[-2], c[-1], S):
-            last = self.seen_pass.get(id(c))
-            self.seen_pass[id(c)] = (i, tp)
+            last, c.last = c.last, (i, tp)
             if last and last[0] == i - 1:
                 self.observe((S[i - 1][0], S[i][0]), tp, tp - last[1], S[i][1] - S[i - 1][1])
-        if len(self.seen_pass) > 4000: self.seen_pass.clear()
 
     def observe(self, seg, t, dur, length):
         if not (0 < dur < 900 and length / dur < 25): return
