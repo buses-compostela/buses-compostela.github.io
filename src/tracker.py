@@ -251,7 +251,7 @@ class Tracker:
             cost = [[1e6] * m for _ in range(n)]
             for i, tr in enumerate(trs):
                 for tid, h in tr.hyp.items():
-                    if tid in col: cost[i][col[tid]] = h.total
+                    if tid in col and plausible(h): cost[i][col[tid]] = h.total     # plausible for this bus, not only for another
                 cost[i][len(trips) + i] = U
             for i, j in enumerate(hungarian(cost)):
                 if j < len(trips): out[trs[i].id] = self._entry(trs[i], trips[j])
@@ -263,7 +263,7 @@ class Tracker:
         for tr in sorted(self.tracks, key=lambda t: t.id):
             if tr.id in out or not tr.hyp: continue
             for tid, h in sorted(tr.hyp.items(), key=lambda kv: kv[1].total):
-                if tid in taken or h.total > self.UNMATCHED_COST + 3.0: continue
+                if tid in taken or h.done or h.total > self.UNMATCHED_COST + 3.0: continue
                 if not ((-1200 if h.prog < 150 else -600) <= h.delay <= 3600): continue
                 taken.add(tid); out[tr.id] = self._entry(tr, tid, 'relaxed'); break
 
@@ -301,7 +301,7 @@ class Tracker:
             if not START_M < m < SH.length(tr.tray) - 300: continue
             if SH.nearest(tr.tray, *xy(*tr.last[1:3]))[0] > 150: continue
             for tid in self.candidates(tr.line, d):
-                if tid in taken or tid.split('_')[1] != tr.tray: continue
+                if tid in taken or tid.split('_')[1] != tr.tray or (tid in tr.hyp and tr.hyp[tid].done): continue
                 delay = s - sched_at(tid, m)[0]
                 if FALLBACK[0] <= delay <= FALLBACK[1] and (best is None or abs(delay) < abs(best[1])): best = (tid, delay)
             if best: taken.add(best[0]); out[tr.id] = (*best, False, 0.0, 'fallback')

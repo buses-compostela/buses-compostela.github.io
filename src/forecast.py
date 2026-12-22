@@ -23,8 +23,8 @@ def buses(tk, asg):
     out = []
     for tr in tk.tracks:
         a = asg.get(tr.id)
-        h = tr.hyp.get(a[0]) if a else None
-        # a trip still published after the tracker dropped its history keeps the bus's progress (a layover entry has none: 0)
+        h = tr.hyp.get(a[0]) if a and a[4] != 'fallback' else None
+        # a fallback trip, and one still published after the tracker dropped its history, take the bus's own progress (a layover: 0)
         prog = h.prog if h else tr.lastprog.get(a[0].split('_')[1], 0.0) if a and a[4] != 'layover' else 0.0
         out.append(Bus(tr.id, tr.line, tr.tray, tr.last, a and a[0], a and a[1], a and a[4], prog, tr.hdg))
     return out
