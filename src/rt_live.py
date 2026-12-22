@@ -4,7 +4,7 @@
 A background thread polls the public live endpoint every 5 s and appends every new fix to rec/vehicles-<date>.jsonl and feeds tracker.Tracker, which follows each
 bus through the day and scores candidate trips (see tracker.py). The feeds serve:
 - VehiclePositions: every tracked bus; trip descriptor only when the bus has an accepted trip, one bus per trip.
-- TripUpdates: predicted delay at each remaining stop, from measured stop-to-stop times (predict.py) and the tracker's delay.
+- TripUpdates: predicted delay at each remaining stop of the trips with a bus, and of the trips that leave within the hour (forecast.py).
 Endpoints: /gtfs.zip, /vehicle-positions.{pb,json}, /trip-updates.{pb,json}, /health
 Every ETA_EVERY s a second thread asks the app API for the minutes to the next bus at ETA_STOPS stops (what the app shows) and writes
 them, with this server's own prediction for the same stop and line, to rec/eta-<date>.jsonl (scored later by eta_eval.py).
@@ -12,7 +12,7 @@ Run: python rt_live.py [port]
 """
 import glob, gzip, json, os, pickle, signal, sys, threading, time, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import api as A, rt_server as R, tracker as T, predict as P
+import api as A, forecast as F, rt_server as R, tracker as T, predict as P
 from arrivals import load_feed
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +25,20 @@ HISTORY_DAYS = 7
 STATE = {'polls': 0, 'last_poll': None, 'error': None}
 
 STOP = threading.Event()
+LISTED = {}        # fix -> last poll that listed it, for note_parked()
+PARKED = 60        # s
+
+def note_parked(keys, now):
+    """vehicles-*.jsonl has each fix once, so a bus standing still looks like a bus that is gone. A fix listed for over PARKED s is
+    written to rec/parked-<date>.jsonl when it leaves the list, with the last poll that listed it."""
+    rows = []
+    for k in [k for k in LISTED if k not in keys]:
+        last = LISTED.pop(k)
+        if last.timestamp() - datetime.fromisoformat(k[1]).replace(tzinfo=R.TZ).timestamp() > PARKED:
+            rows.append(json.dumps({'line': k[0], 'pos_time': k[1], 'lat': k[2], 'lon': k[3], 'until': last.isoformat(timespec='seconds')}))
+    for k in keys: LISTED[k] = now
+    if rows:
+        with open(f'{R.ROOT}/rec/parked-{now.date()}.jsonl', 'a') as fh: fh.write('\n'.join(rows) + '\n')
 
 def forget():
     """Drops the oldest half once 50,000 fixes are remembered. The recent ones must stay: a parked bus repeats its fix on every
@@ -38,11 +52,12 @@ def poll_loop():
         try:
             req = urllib.request.Request(R.LIVE, headers={'User-Agent': R.UA})
             with urllib.request.urlopen(req, timeout=20) as r: vs = json.load(r)['data']['vehiculos']
-            obs = []; rec = []
+            obs = []; rec = []; keys = set()
             nowd = datetime.now(R.TZ)
             for v in vs:
                 if v.get('codigoEmpresa') != '0001': continue
                 k = (v['codigoLinea'], v['fechaPosicion'], v['latitud'], v['longitud'])
+                keys.add(k)
                 if k in SEEN: continue
                 SEEN[k] = None
                 rec.append(json.dumps({'poll': nowd.isoformat(timespec='seconds'), 'line': v['codigoLinea'], 'tray': v['codigoTrayecto'], 'lat': v['latitud'],
@@ -51,6 +66,7 @@ def poll_loop():
                                 hdg=v.get('rumbo') or 0, t=datetime.fromisoformat(v['fechaPosicion']).replace(tzinfo=R.TZ).timestamp()))
             if rec:
                 with open(f'{R.ROOT}/rec/vehicles-{nowd.date()}.jsonl', 'a') as fh: fh.write('\n'.join(rec) + '\n')
+            note_parked(keys, nowd)
             forget()
             with LOCK:
                 TK.associate(obs, time.time())
@@ -64,59 +80,43 @@ def poll_loop():
         if time.time() - saved > SAVE_EVERY: save_state(); saved = time.time()
         STOP.wait(5)
 
-def running(now):
-    """Buses the tracker holds with a trip: (track, (trip, delay, anchored, margin, status), progress m on the trip)."""
-    asg = ASG[0]
-    for tr in TK.tracks:
-        if now - tr.last[0] > 180: continue
-        a = asg.get(tr.id)
-        h = tr.hyp.get(a[0]) if a else None
-        # a trip still published after the tracker dropped its history keeps the bus's progress (a layover entry has none: 0)
-        yield tr, a, h.prog if h else tr.lastprog.get(a[0].split('_')[1], 0.0) if a and a[4] != 'layover' else 0.0
-
-def stop_delays(model, tid, prog, t, delay, status, now):
-    """(index of the next stop, delay in s at it and at each later stop). Without a model the tracker's delay is repeated."""
-    P, sched = T.trip_prog(tid); seq = R.ST[tid]
-    if model is None:
-        nxt = next((i for i, ps in enumerate(P) if ps >= prog - 30), len(P) - 1)
-        return nxt, [delay] * (len(seq) - nxt)
-    d = datetime.fromtimestamp(t, R.TZ)
-    midnight = d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    nxt, times = model.times([s for s, _ in seq], P, sched, prog, t, midnight, delay, status == 'layover', now)
-    return nxt, [x - midnight - sched[nxt + j] for j, x in enumerate(times)]
+def describe(trip, tid, day):
+    trip.trip_id, trip.route_id = tid, R.TRIPS[tid]['route_id']
+    trip.start_date = datetime.fromtimestamp(day, R.TZ).strftime('%Y%m%d')
+    trip.schedule_relationship = rt.TripDescriptor.SCHEDULED
 
 def build():
     now = time.time(); ts = int(now)
     vp, tu = rt.FeedMessage(), rt.FeedMessage()
     for f in (vp, tu):
         f.header.gtfs_realtime_version = '2.0'; f.header.incrementality = rt.FeedHeader.FULL_DATASET; f.header.timestamp = ts
-    matched = anchored = active = layover = relaxed = 0
+    matched = active = layover = relaxed = upcoming = 0
     with LOCK:
-        for tr, a, hp in running(now):
-            active += 1
-            t, lat, lon, spd = tr.last
-            e = vp.entity.add(); e.id = f'bus-{tr.id}'
-            p = e.vehicle
-            p.position.latitude, p.position.longitude, p.position.speed = lat, lon, spd / 3.6
-            p.timestamp = int(t)
-            p.trip.route_id = tr.line
-            if not a: continue
-            tid, delay, anch, margin, status = a
-            matched += 1; anchored += 1 if anch else 0; layover += status == 'layover'; relaxed += status == 'relaxed'
-            d = datetime.fromtimestamp(t, R.TZ)
-            p.trip.trip_id = tid; p.trip.start_date = d.strftime('%Y%m%d')
-            p.trip.schedule_relationship = rt.TripDescriptor.SCHEDULED
-            seq = R.ST[tid]
-            nxt, delays = stop_delays(MODEL, tid, hp, t, delay, status, now)
-            p.stop_id = seq[nxt][0]; p.current_stop_sequence = nxt + 1
-            if status == 'layover': p.current_status = rt.VehiclePosition.STOPPED_AT
-            u = tu.entity.add(); u.id = e.id
-            u.trip_update.trip.CopyFrom(p.trip); u.trip_update.timestamp = int(t)
-            for i, late in enumerate(delays, nxt):
-                s = u.trip_update.stop_time_update.add()
-                s.stop_sequence = i + 1; s.stop_id = seq[i][0]
-                s.arrival.delay = int(late); s.departure.delay = int(late)
-    return vp, tu, dict(active=active, matched=matched, anchored=anchored, layover=layover, relaxed=relaxed)
+        bs = F.buses(TK, ASG[0])
+        fc = F.forecast(MODEL, bs, now)
+    for b in bs:
+        if now - b.fix[0] > F.STALE: continue
+        active += 1
+        t, lat, lon, spd = b.fix
+        p = vp.entity.add(id=f'bus-{b.id}').vehicle
+        p.position.latitude, p.position.longitude, p.position.speed = lat, lon, spd / 3.6
+        p.timestamp = int(t)
+        p.trip.route_id = b.line
+        if not b.trip: continue
+        matched += 1; layover += b.status == 'layover'; relaxed += b.status in ('relaxed', 'fallback')
+        describe(p.trip, b.trip, fc[b.trip].day)
+        nxt = fc[b.trip].nxt
+        p.stop_id = R.ST[b.trip][nxt][0]; p.current_stop_sequence = nxt + 1
+        if b.status == 'layover': p.current_status = rt.VehiclePosition.STOPPED_AT
+    for tid, f in fc.items():
+        u = tu.entity.add(id=f'bus-{f.bus.id}' if f.bus else f'trip-{tid}').trip_update
+        t = f.bus.fix[0] if f.bus else now
+        describe(u.trip, tid, f.day); u.timestamp = int(t)
+        for i, late in enumerate(f.delays, f.nxt):
+            x = u.stop_time_update.add(stop_sequence=i + 1, stop_id=R.ST[tid][i][0])
+            x.arrival.delay = x.departure.delay = int(late)
+        upcoming += f.bus is None
+    return vp, tu, dict(active=active, matched=matched, layover=layover, relaxed=relaxed, upcoming=upcoming)
 
 ETA_STOPS, ETA_EVERY = 50, 60
 
@@ -215,7 +215,7 @@ def feed():
     return stops, shapes
 
 # Saved state: what the tracker and the model hold, so that a restart continues where it stopped.
-STATE_VERSION, SAVE_EVERY, TRACK_HISTORY = 2, 60, 7200
+STATE_VERSION, SAVE_EVERY, TRACK_HISTORY = 3, 60, 7200
 SAVE_LOCK = threading.Lock()
 
 def state_file(): return f'{R.ROOT}/rec/state.pkl'

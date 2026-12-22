@@ -109,9 +109,9 @@ function lines(el, groups, srcs, xlabel) {
 
 function show(i) {
   const d = data.days[i];
-  $('cover').textContent = `${d.n.toLocaleString('en-US')} cases where app, current, new, and timetable all have a value. Share of all cases with a prediction: app ${num(d.coverage.app)}%, current and new ${num(d.coverage.new)}%.`;
+  $('cover').textContent = d.note ? `${d.n.toLocaleString('en-US')} cases, all those with a known answer (${d.note}). A trip without a prediction shows its timetable, as in apps.` : `${d.n.toLocaleString('en-US')} cases where app, current, new, and timetable all have a value. Share of all cases with a prediction: app ${num(d.coverage.app)}%, current and new ${num(d.coverage.new)}%.`;
   $('slices').innerHTML = d.slices.filter(s => s.stats.new).map(s => `<p><b>${s.name}</b></p>${statTable(s.stats)}`).join('');
-  lines($('horizon'), d.horizon, ['app', 'current', 'new'], 'App prediction, minutes');
+  lines($('horizon'), d.horizon, ['app', 'current', 'new'], d.note ? 'Bus came after, minutes' : 'App prediction, minutes');
   lines($('rides'), d.rides, ['current', 'new'], 'Stops ahead');
   lines($('hours'), d.hours, ['app', 'current', 'new'], 'Hour');
   $('lines').innerHTML = table(['Line', 'Predictions', 'App', 'Current', 'New'], d.lines.filter(l => l.stats.new).map(l => [esc(l.x), l.stats.new.n, ...['app', 'current', 'new'].map(n => num(l.stats[n].median) + ' s')]));

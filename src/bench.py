@@ -1,31 +1,36 @@
 #!/usr/bin/env python3
-"""Benchmark of arrival predictions on recorded days, without seeing the future. Inputs: rec/vehicles-<date>.jsonl and
+"""Benchmark of what riders are shown, on recorded days, without seeing the future. Inputs: rec/vehicles-<date>.jsonl and
 rec/eta-<date>.jsonl under STELA_HOME, and out/gtfs.zip.
 
-prepare() replays a day once through the live server's tracker (rt_live.py) and writes down, in time order, every segment time the
-model would learn, every bus the server would publish at the moment of each recorded app query, and sample positions. run() then
-scores any model parameters on that stream in seconds.
+prepare() replays a day once through the live tracker and writes down, in time order, every segment time the model would learn, every
+bus the tracker holds at the moment of each recorded app query, and sample positions. run() scores forecast.py (the code the server
+runs) on that stream in seconds.
 
-Two tests:
-- stops: the server's "next bus at this stop" against the app's (from the eta recording), the current constant delay, and the
-  timetable, all scored on the same rows. Truth: the next pass, or at a route's first stop the next departure.
-- rides: from a bus's position, when it reaches the stops ahead (same bus, no trip matching in the truth).
-Usage: bench.py prepare DAY [--history DAY ...] | tune DAY FROM_HOUR | run DAY [DAY ...] [--json FILE]"""
-import bisect, collections, gzip, json, math, os, pickle, sys, zipfile
-from datetime import datetime
+The truth never uses the tracker or the predictions: it comes from the recorded positions, the route shapes and the timetable.
+1. Riders (the score to improve): the next bus of a line at a stop, for every case with a known answer. Apps read trip updates only,
+   so "new_feed" is what they show: our predictions, and the timetable for trips we say nothing about. A source without an answer
+   gets an error over 10 minutes, so skipping hard cases does not help.
+2. Rides: from a bus's position, when it reaches the stops ahead. Travel times alone, no trips involved.
+3. Trips: for buses seen leaving a first stop when only one scheduled departure fits, is that the trip the tracker says?
+4. Causes: which errors come from the travel time of the right bus, and which from another bus.
+Usage: bench.py prepare DAY [--history DAY ...] | tune DAY FROM_HOUR | run DAY [DAY ...] [--since HOUR] [--save FILE]
+       bench.py compare FILE_BEFORE FILE_AFTER      (paired, the same cases, with a confidence interval)"""
+import bisect, collections, gzip, json, math, os, pickle, random, sys, zipfile
+from datetime import datetime, timedelta
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from home import HOME
-from arrivals import ts, load_feed, chains, arrivals, passes, Chainer
-import predict as P, rt_server as R, rt_live as L, tracker as T
+from arrivals import KX, KY, ts, load_feed, chains, arrivals, passes
+import forecast as F, predict as P, rt_server as R, tracker as T
+from forecast import midnight
+
+# Days looked at while choosing settings or designing the method. Scores on them are not evidence: judge on later days.
+SEEN_DAYS = {'2026-12-21', '2026-12-22'}
 
 SHAPES, STOPS = load_feed(zipfile.ZipFile(f'{HOME}/out/gtfs.zip'))
 
 def rows(name, day):
     p = f'{HOME}/rec/{name}-{day}.jsonl'
     with (open(p) if os.path.exists(p) else gzip.open(p + '.gz', 'rt')) as fh: return [json.loads(l) for l in fh]
-
-def midnight(t):
-    return datetime.fromtimestamp(t, R.TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 class Recorder(P.Model):
     """A model that writes its observations to a stream."""
@@ -54,8 +59,10 @@ def prepare(day, history):
     for r in rows('vehicles', day): polls[r['poll']].append(r)
     app = collections.defaultdict(dict)
     for p in rows('eta', day): app[p['t']][(p['stop'], p['line'])] = p
+    at = {k[0] for v in app.values() for k in v}
+    asked = sorted({(s, line) for (line, _), S in STOPS.items() for s, _ in S if s in at})
     events = sorted([(ts(k), 0, k) for k in polls] + [(ts(k), 1, k) for k in app])
-    L.TK = T.Tracker(); L.ASG[0] = {}; L.MODEL = None
+    tk, asg = T.Tracker(), {}
     seen, n = set(), 0
     for now, kind, key in events:
         if kind == 0:
@@ -65,7 +72,7 @@ def prepare(day, history):
                 if k in seen: continue
                 seen.add(k)
                 obs.append(dict(line=r['line'], tray=r['tray'], lat=r['lat'], lon=r['lon'], spd=r['spd'] or 0, hdg=r['hdg'] or 0, t=ts(r['pos_time'])))
-            L.TK.associate(obs, now); L.ASG[0] = L.TK.assignment()
+            tk.associate(obs, now); asg = tk.assignment()
             rec.now = now
             for o in obs:
                 rec.fix(o['line'], o['tray'], o['t'], o['lat'], o['lon'], o['spd'])
@@ -74,29 +81,48 @@ def prepare(day, history):
                 for ch in rec.chainer.live.get((o['line'], o['tray']), []):
                     if ch[-1][0] == o['t'] and len(ch) > 1: stream.append(('ride', now, (o['line'], o['tray']), id(ch), ch[-1][1], o['t']))
         else:
-            buses = [(tr.line, tr.last[0], a[0], a[1], a[4], hp) for tr, a, hp in L.running(now) if a]
-            stream.append(('query', now, buses, list(app[key].values())))
+            # Every line at every stop asked about that day. The log has only the ones somebody had an answer for.
+            q = [app[key].get(k) or dict(stop=k[0], line=k[1], op_min=None, op_time=None, ours_s=None) for k in asked]
+            stream.append(('query', now, F.buses(tk, asg), q))
     with open(f'{HOME}/bench-{day}.pkl', 'wb') as fh: pickle.dump(stream, fh)
     print(day, {k: sum(e[0] == k for e in stream) for k in ('obs', 'query', 'ride')})
 
 class Truth:
-    """Passes of a day from all its fixes (only used for scoring)."""
+    """What the buses of a day did, from all its fixes (only used for scoring)."""
     def __init__(self, day):
-        rs = rows('vehicles', day)
-        ch = chains(rs, SHAPES)
-        arr = arrivals(ch, STOPS)
-        first = {(S[0][0], k[0]) for k, S in STOPS.items()}
-        self.times = {}
-        for k, v in arr.items():
-            # where routes start, riders wait for departures: arrivals of buses ending there do not count
-            self.times[k] = [t for t, _, dep, last in v if not (k in first and last)]
-        self.first = first
+        self.runs = [(key, c) for key, cs in chains(rows('vehicles', day), SHAPES).items() for c in cs]
+        by_key = collections.defaultdict(list)
+        for key, c in self.runs: by_key[key].append(c)
+        self.first = {(S[0][0], k[0]) for k, S in STOPS.items()}
+        # where routes start, riders wait for departures: arrivals of buses ending there do not count
+        self.times = {k: [t for t, _, dep, last in v if not (k in self.first and last)] for k, v in arrivals(by_key, STOPS).items()}
+        self.at, self.passes, self.trip = {}, collections.defaultdict(list), {}
+        for n, (key, c) in enumerate(self.runs):
+            S = STOPS.get(key, []); left = None
+            for p in c: self.at[(key[0], p[0], round(p[3]), round(p[4]))] = (n, p[1])
+            for a, b in zip(c, c[1:]):
+                for i, t in passes(a, b, S):
+                    self.passes[(S[i][0], key[0])].append((t, n))
+                    if i == 0: left = t
+            if left is None: continue
+            d = datetime.fromtimestamp(left, R.TZ)
+            fit = [(left - midnight(left) - R.ST[tid][0][1], tid) for tid in R.INDEX.get(key, []) if R.active(R.TRIPS[tid]['service_id'], d)]
+            fit = [x for x in fit if -300 <= x[0] <= 1200]
+            if len(fit) == 1: self.trip[n] = (fit[0][1], fit[0][0])      # (trip, s late at departure)
+        claims = collections.Counter(t for t, _ in self.trip.values())
+        self.trip = {n: v for n, v in self.trip.items() if claims[v[0]] == 1}       # two buses, one departure: unknown
 
     def next(self, k, t):
         a = self.times.get(k)
         if not a: return None
         i = bisect.bisect_left(a, t - 30)
         return a[i] if i < len(a) and a[i] - t <= 3600 else None
+
+    def run_of(self, line, fix):
+        """(run, progress) of a tracker's bus, by its last fix."""
+        return self.at.get((line, fix[0], round(fix[2] * KX), round(fix[1] * KY)), (None, None))
+
+    def run_passing(self, k, t): return next((n for x, n in self.passes[k] if abs(x - t) < 1), None)
 
 def rides_truth(stream, day):
     """Replays the chainer of prepare() to give each sampled position the later passes of the same chain."""
@@ -124,7 +150,19 @@ class Day:
         self.day, self.truth = day, Truth(day)
         self.rides = {(key, round(prog, 1), t): later for key, prog, t, later in rides_truth(self.stream, day)}
 
-def run(day, params=None, since=0, rides=True):
+def next_buses(fc, want, now, first):
+    """{(stop, line): (s to the next bus, forecast, is its first stop)} for the wanted stops."""
+    out = {}
+    for tid, f in fc.items():
+        seq, line = R.ST[tid], R.TRIPS[tid]['route_id']; d0 = f.day
+        for i, late in enumerate(f.delays, f.nxt):
+            k = (seq[i][0], line)
+            if k not in want or i == len(seq) - 1 and k in first: continue        # an arrival where routes start: no departure
+            eta = d0 + seq[i][1] + int(late) - now
+            if eta >= -30 and (k not in out or eta < out[k][0]): out[k] = (eta, tid, f)
+    return out
+
+def run(day, params=None, since=0, rides=True, **options):
     """Predictions of one day with the given model parameters. Returns (stop rows, ride rows)."""
     model = P.Model(SHAPES, STOPS, params)
     t0 = midnight(next(e[1] for e in day.stream if e[0] == 'query')) + since * 3600
@@ -154,33 +192,36 @@ def run(day, params=None, since=0, rides=True):
             _, now, buses, queries = e
             if now < t0: continue
             want = {(q['stop'], q['line']) for q in queries}
-            lines = {q['line'] for q in queries}
-            new, cur = {}, {}
-            covered = {tid for _, _, tid, _, _, _ in buses}
-            for line, t, tid, delay, status, hp in buses:
-                if line not in lines: continue
-                seq = R.ST[tid]; d0 = midnight(t)
-                for out, m in ((cur, None), (new, model)):
-                    nxt, delays = L.stop_delays(m, tid, hp, t, delay, status, now)
-                    for i, late in enumerate(delays, nxt):
-                        k = (seq[i][0], line); eta = d0 + seq[i][1] + int(late) - now
-                        if i == len(seq) - 1 and k in day.truth.first: continue    # an arrival where routes start: no departure
-                        if k in want and eta >= -30 and (k not in out or eta < out[k][0]):
-                            out[k] = (eta, i == 0, status == 'layover' or hp < T.trip_prog(tid)[0][0] + 40)
+            fcs = {'current': F.forecast(None, buses, now), 'new': F.forecast(model, buses, now, **options)}
+            pred = {s: next_buses(fc, want, now, day.truth.first) for s, fc in fcs.items()}
             for q in queries:
                 k = (q['stop'], q['line'])
                 a = day.truth.next(k, now)
                 if a is None: continue
-                def feed(rt):   # what a reader of the feed shows: its predictions, and the timetable for trips without one
-                    sch = timetable(k, now, covered)
-                    c = [x for x in (rt[k][0] if k in rt else None, sch) if x is not None]
-                    return min(c) if c else None
-                S.append(dict(current_feed=feed(cur), new_feed=feed(new), now=now, stop=k[0], line=k[1], actual=a - now, first=k in day.truth.first,
-                              waiting=bool(k in new and new[k][2]),
-                              app=None if q['op_min'] is None else ts(q['op_time'] or q['t']) + 60 * q['op_min'] - now,
-                              logged=q['ours_s'], current=cur[k][0] if k in cur else None, new=new[k][0] if k in new else None,
-                              timetable=timetable(k, now)))
+                r = dict(now=now, stop=k[0], line=k[1], actual=a - now, first=k in day.truth.first, timetable=timetable(k, now), logged=q['ours_s'],
+                         app=None if q['op_min'] is None else ts(q['op_time'] or q['t']) + 60 * q['op_min'] - now)
+                for s, fc in fcs.items():
+                    r[s] = pred[s][k][0] if k in pred[s] else None
+                    both = [x for x in (r[s], timetable(k, now, fc)) if x is not None]
+                    r[s + '_feed'] = min(both) if both else None
+                f = pred['new'][k][2] if k in pred['new'] else None
+                r['waiting'] = bool(f and f.bus and f.bus.prog < T.trip_prog(f.bus.trip)[0][0] + 40)
+                r['cause'] = cause(day.truth, k, a, now, r, f, buses)
+                S.append(r)
     return S, X
+
+def cause(truth, k, actual, now, r, f, buses):
+    """Which bus the shown time belongs to, against the one that came."""
+    n = truth.run_passing(k, actual)
+    if r['new_feed'] is not None and r['new_feed'] != r['new']: shown = None; what = 'timetable of a trip without prediction'
+    elif f is None: return 'nothing shown'
+    else: shown = truth.run_of(k[1], f.bus.fix)[0] if f.bus else None; what = 'a bus on the road' if f.bus else 'a trip without a bus'
+    if n is not None and shown == n: return 'right bus, travel time'
+    if n is None: return 'the bus that came is unclear'
+    c = truth.runs[n][1]
+    b = next((b for b in buses if now - b.fix[0] <= F.STALE and truth.run_of(b.line, b.fix)[0] == n), None)
+    came = 'not on its route yet' if c[0][0] > now else 'without recent position' if not b else 'without a trip' if not b.trip else 'on another trayecto' if b.trip.split('_')[1] != truth.runs[n][0][1] else 'on the road'
+    return f'came: a bus {came}; shown: {what}'
 
 _tt = {}
 def timetable(k, now, skip=()):
@@ -189,68 +230,127 @@ def timetable(k, now, skip=()):
     first = k in {(S[0][0], r[0]) for r, S in STOPS.items()}     # where routes start, a trip's last stop is not a departure
     v = _tt.get(key)
     if v is None:
-        v = _tt[key] = sorted((midnight(now) + s, tid) for tid, seq in R.ST.items() if R.TRIPS[tid]['route_id'] == k[1]
-                              and R.active(R.TRIPS[tid]['service_id'], d) for i, (st, s) in enumerate(seq) if st == k[0] and not (first and i == len(seq) - 1))
+        v = _tt[key] = []
+        for day in (d, d + timedelta(days=1)):       # after the last bus, the next one is tomorrow's first
+            d0 = day.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+            v += [(d0 + s, tid) for tid, seq in R.ST.items() if R.TRIPS[tid]['route_id'] == k[1] and R.active(R.TRIPS[tid]['service_id'], day)
+                  for i, (st, s) in enumerate(seq) if st == k[0] and not (first and i == len(seq) - 1)]
+        v.sort()
     i = bisect.bisect_left(v, (now - 30,))
     while i < len(v) and v[i][1] in skip: i += 1
     return v[i][0] - now if i < len(v) else None
 
 def stats(rows, src):
-    """Error is predicted minus actual. reliable: Caltrans window, in minutes to the predicted arrival."""
-    rows = [r for r in rows if r.get(src) is not None]
+    """Error is predicted minus actual, over every row: without a prediction it is infinite. bias: over the predicted ones. capped:
+    mean with errors over 600 s counted as 600. reliable: Caltrans window, in minutes to the predicted arrival."""
     if not rows: return None
-    e = sorted(r[src] - r['actual'] for r in rows); a = sorted(map(abs, e)); n = len(e)
+    e = sorted(r[src] - r['actual'] for r in rows if r.get(src) is not None); n = len(rows)
+    if not e: return None
+    a = sorted(map(abs, e)) + [math.inf] * (n - len(e))
     ok = 0
     for r in rows:
+        if r.get(src) is None: continue
         ttp = max(0.0, r[src] / 60); err = (r['actual'] - r[src]) / 60      # actual minus predicted
         ok += -60 * math.log(ttp + 1.3) <= err * 60 <= 60 * math.log(ttp + 1.5)
-    return dict(n=n, bias=e[n // 2], median=a[n // 2], p90=a[int(.9 * n)], capped=sum(min(x, 600) for x in a) / n,
+    q = lambda i: a[i] if a[i] < math.inf else None
+    return dict(n=n, answered=100 * len(e) / n, bias=e[len(e) // 2], median=q(n // 2), p90=q(int(.9 * n)), capped=sum(min(x, 600) for x in a) / n,
                 within60=100 * sum(x <= 60 for x in a) / n, over300=100 * sum(x > 300 for x in a) / n, reliable=100 * ok / n)
 
-def common(rows, srcs): return [r for r in rows if all(r[s] is not None for s in srcs)]
-SCORED = ['app', 'current', 'new', 'timetable', 'current_feed', 'new_feed']     # all scored on the rows where each has a value
+SCORED = ['app', 'timetable', 'current_feed', 'new_feed', 'new']
 
 def show(title, rows, srcs):
-    print(title)
+    print(f'{title} ({len(rows)})')
+    s1 = lambda x: 'none' if x is None else f'{x:.0f}'
     for s in srcs:
         v = stats(rows, s)
-        if v: print(f'   {s:9s} n {v["n"]:6d} bias {v["bias"]:+5.0f}  median {v["median"]:4.0f}  p90 {v["p90"]:5.0f}  '
+        if v: print(f'   {s:12s} answered {v["answered"]:5.1f}%  bias {v["bias"]:+5.0f}  median {s1(v["median"]):>4s}  p90 {s1(v["p90"]):>5s}  '
                     f'capped mean {v["capped"]:5.0f}  <=60s {v["within60"]:4.1f}%  >5min {v["over300"]:4.1f}%  reliable {v["reliable"]:4.1f}%')
+
+LATE = [(-300, -60, 'over 1 min early'), (-60, 120, 'on time to 2 min late'), (120, 300, '2-5 min late'), (300, 600, '5-10 min late'), (600, 1201, '10-20 min late')]
+
+def trips(day, since=0):
+    """Tracker's trips against known departures, by how late the bus left: {label: Counter}, and other tracker figures."""
+    out, total, no_trip, live, changes, last = collections.defaultdict(collections.Counter), collections.Counter(), 0, 0, 0, {}
+    when = {n: [p[0] for p in day.truth.runs[n][1]] for n in day.truth.trip}
+    t0 = midnight(next(e[1] for e in day.stream if e[0] == 'query')) + since * 3600
+    for e in day.stream:
+        if e[0] != 'query' or e[1] < t0: continue
+        held = set()
+        for b in e[2]:
+            if e[1] - b.fix[0] > F.STALE: continue
+            n, m = day.truth.run_of(b.line, b.fix)
+            if b.trip and last.get(b.id, b.trip) != b.trip: changes += 1
+            if b.trip: last[b.id] = b.trip
+            if n is None: continue
+            held.add(n)
+            key = day.truth.runs[n][0]; end = STOPS[key][-1][1] if key in STOPS else 0
+            if 100 < m < end - 300: live += 1; no_trip += not b.trip
+            if n not in day.truth.trip: continue
+            tid, late = day.truth.trip[n]
+            label = next(l for a, z, l in LATE if a <= late < z)
+            what = 'none' if not b.trip else 'right' if b.trip == tid else 'other trayecto' if b.trip.split('_')[1] != tid.split('_')[1] else 'earlier' if R.ST[b.trip][0][1] < R.ST[tid][0][1] else 'later'
+            out[label][what] += 1; total[what] += 1
+        for n, (tid, late) in day.truth.trip.items():       # buses that report but that the tracker does not hold
+            i = bisect.bisect_right(when[n], e[1] - 30)
+            if n not in held and i and e[1] - when[n][i - 1] < 60:
+                total['bus not held'] += 1; out[next(l for a, z, l in LATE if a <= late < z)]['bus not held'] += 1
+    return dict(by_late=out, total=total, no_trip=100 * no_trip / max(1, live), changes=changes)
 
 ABLATIONS = {'full model': {}, 'without recent runs (live)': dict(k_live=None), 'without city-wide factor': dict(beta=0),
              'history only (no live, no city)': dict(k_live=None, beta=0), 'timetable segment times only': dict(k=1e9, k_live=None, beta=0),
              'distance prior instead of timetable': dict(prior='dist'), 'half blend with constant delay': dict(alpha=0.5)}
+OPTIONS = {'no trips without a bus': dict(pretrip=False)}
 
 def jitter(rows, src):
     """Median, over arrivals with 3 or more predictions made in their last 10 minutes, of the range of the predicted times."""
     g = collections.defaultdict(list)
     for r in rows:
-        if r['actual'] <= 600: g[(r['stop'], r['line'], round((r['now'] + r['actual']) / 5))].append(r['now'] + r[src])
+        if r['actual'] <= 600 and r[src] is not None: g[(r['stop'], r['line'], round((r['now'] + r['actual']) / 5))].append(r['now'] + r[src])
     v = sorted(max(x) - min(x) for x in g.values() if len(x) >= 3)
     return v[len(v) // 2] if v else None
 
 def ablations(day, since):
     out = {}
-    for name, params in ABLATIONS.items():
-        S, X = run(day, params, since)
-        B = common(S, SCORED)
-        out[name] = dict(stops=stats(B, 'new'), rides=stats(X, 'new'))
+    for name, params in [*ABLATIONS.items(), *OPTIONS.items()]:
+        S, X = run(day, None, since, **params) if name in OPTIONS else run(day, params, since)
+        out[name] = dict(stops=stats(S, 'new_feed'), rides=stats(X, 'new'))
     return out
 
-def report(S, X):
-    B = common(S, SCORED)
-    show('stops, all', B, ['app', 'current', 'new', 'timetable', 'current_feed', 'new_feed'])
+def report(day, S, X, since=0):
+    print('SEEN while choosing settings: not evidence that a change works' if day.day in SEEN_DAYS else 'clean day')
+    show('Riders, all', S, SCORED)
     for lo, hi in ((0, 5), (5, 10), (10, 20), (20, 60)):
-        show(f'stops, app says {lo}-{hi} min', [r for r in B if (lo * 60 if lo else -1e9) <= r['app'] < hi * 60], ['app', 'current', 'new'])
-    show('stops, first stop of a route (departures)', [r for r in B if r['first']], ['app', 'current', 'new', 'timetable', 'current_feed', 'new_feed'])
-    show('stops, bus still waiting at its first stop', [r for r in B if r['waiting']], ['app', 'current', 'new', 'current_feed', 'new_feed'])
+        show(f'Riders, bus came {lo}-{hi} min later', [r for r in S if (lo * 60 if lo else -1e9) <= r['actual'] < hi * 60], ['app', 'new_feed'])
+    show('Riders, first stop of a route (departures)', [r for r in S if r['first']], SCORED)
     for lo, hi in ((1, 2), (3, 5), (6, 10), (11, 20), (21, 99)):
-        show(f'rides, {lo}-{hi} stops ahead', [r for r in X if lo <= r['ahead'] <= hi], ['current', 'new'])
+        show(f'Rides, {lo}-{hi} stops ahead', [r for r in X if lo <= r['ahead'] <= hi], ['current', 'new'])
+    t = trips(day, since); n = sum(t['total'].values())
+    print(f'Trips on known departures ({n}):', {k: f'{100 * v / n:.1f}%' for k, v in t['total'].most_common()}, f'; buses on the road without a trip {t["no_trip"]:.1f}%, trip changes {t["changes"]}')
+    for _, _, l in LATE:
+        c = t['by_late'].get(l)
+        if c: print(f'   left {l:22s} right {100 * c["right"] / sum(c.values()):3.0f}% of {sum(c.values())}')
+    print('Causes, share of cases and of the capped error of new_feed')
+    g = collections.defaultdict(list)
+    for r in S: g[r['cause']].append(600 if r['new_feed'] is None else min(600, abs(r['new_feed'] - r['actual'])))
+    tot = sum(map(sum, g.values()))
+    for k, v in sorted(g.items(), key=lambda kv: -sum(kv[1])): print(f'   {k:90s} {100 * len(v) / len(S):5.1f}% {100 * sum(v) / tot:5.1f}%')
+
+def compare(a, b, src='new_feed', block=1800, rounds=2000):
+    """Change of the capped mean error from file a to file b on the same cases. The interval is a bootstrap over half-hour blocks:
+    neighboring cases share a bus and a traffic jam, so they are not independent."""
+    A, B = ({(r['now'], r['stop'], r['line']): r for r in pickle.load(open(f, 'rb'))} for f in (a, b))
+    if A.keys() != B.keys(): print(f'only the {len(A.keys() & B.keys())} shared cases of {len(A)} and {len(B)}')
+    e = lambda r: 600 if r[src] is None else min(600, abs(r[src] - r['actual']))
+    g = collections.defaultdict(list)
+    for k in A.keys() & B.keys(): g[int(k[0] // block)].append(e(B[k]) - e(A[k]))
+    v = [(sum(x), len(x)) for x in g.values()]; rnd = random.Random(0)
+    boot = sorted((lambda s: sum(x for x, _ in s) / sum(n for _, n in s))(rnd.choices(v, k=len(v))) for _ in range(rounds))
+    mean = sum(x for x, _ in v) / sum(n for _, n in v)
+    print(f'{src}: capped mean error {mean:+.1f} s (95% {boot[int(.025 * rounds)]:+.1f} to {boot[int(.975 * rounds)]:+.1f}; {len(v)} half hours); negative is better')
 
 def objective(day, params, since):
     S, X = run(day, params, since)
-    B = common(S, SCORED)
-    return (stats(B, 'new')['capped'] + stats(X, 'new')['capped']) / 2
+    return (stats(S, 'new_feed')['capped'] + stats(X, 'new')['capped']) / 2
 
 GRID = dict(prior=['dist', 'sched', 'mix'], alpha=[0.25, 0.5, 0.75, 0.9, 1.0], k=[1, 3, 8, 20], k_live=[None, 0.5, 2, 5, 12],
             beta=[0, 0.25, 0.5, 1.0], window=[900, 1800, 3600], late=[0, 30, 60, 90], ready=[0, 45, 120])
@@ -275,17 +375,18 @@ if __name__ == '__main__':
         i = args.index('--history') if '--history' in args else len(args)
         prepare(args[0], args[i + 1:])
     elif cmd == 'tune': tune(Day(args[0]), float(args[1]))
+    elif cmd == 'compare': compare(*args[:2])
     elif cmd == 'run':
-        out = None
-        if '--json' in args: i = args.index('--json'); out = args[i + 1]; del args[i:i + 2]
-        since = 0
-        if '--since' in args: i = args.index('--since'); since = float(args[i + 1]); del args[i:i + 2]
+        opt = {}
+        for o in ('--save', '--since'):
+            if o in args: i = args.index(o); opt[o] = args[i + 1]; del args[i:i + 2]
+        since, kept = float(opt.get('--since', 0)), []
         for d in args:
             print(f'\n===== {d}')
-            day = Day(d)
-            S, X = run(day, since=since)
-            report(S, X)
-            B = common(S, SCORED)
-            print('jitter s', {k: round(jitter(B, k)) for k in ('app', 'current', 'new')})
+            day = Day(d); S, X = run(day, since=since); kept += S
+            report(day, S, X, since)
+            print('jitter s', {k: round(jitter(S, k)) for k in ('app', 'current_feed', 'new_feed')})
+            if '--save' in opt: continue
             for name, v in ablations(day, since).items():
-                print(f'   ablation {name:38s} stops median {v["stops"]["median"]:4.0f} capped {v["stops"]["capped"]:4.0f} | rides median {v["rides"]["median"]:4.0f} capped {v["rides"]["capped"]:4.0f}')
+                print(f'   ablation {name:40s} riders capped {v["stops"]["capped"]:4.0f} | rides capped {v["rides"]["capped"]:4.0f}')
+        if '--save' in opt: pickle.dump(kept, open(opt['--save'], 'wb'))

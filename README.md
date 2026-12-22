@@ -23,7 +23,7 @@ Both realtime feeds also exist as `.json`, and `/health` reports status.
 - On line 1 the API lists 7 weekday departures twice, under two service ids with identical times. The feed keeps one of each pair: on 2026-12-21 one bus left at each of the 5 pairs recorded.
 - Fares cover five products. Line 2 (airport) has its own fare, which is not published, so it is left out. There is no accessibility data: the contract requires low-floor buses with ramps, but no published source confirms the buses in service.
 - Route shapes come from the API, except 12 stretches on lines L1, L6, L7, L12, 1A, C1, and C3 where the buses recorded on 2026-12-21 used another road (`gtfs_parts/shapes/`, made by `src/shape_check.py`). The new stretch is taken from another API route that uses that road when there is one, else traced from the recorded positions. On the same day, buses on L3 and L8 skipped loops with scheduled stops (6 and 3 stops); the feed keeps the timetable's stops.
-- The source has no trip ids, so realtime trips are inferred from position and delay. A check against buses seen leaving a terminal found the right trip 93 to 96% of the time (afternoon of 2026-12-21). Delays are predicted from the measured time between consecutive stops and recent traffic. A bus running about one headway late can alternate between two departures.
+- The source has no trip ids, so realtime trips are inferred from position and delay. Against buses seen leaving a terminal, the trip is right 84 to 90% of the time (evening of 2026-12-21 and morning of 2026-12-22, the days used to build it). Delays are predicted from the measured time between consecutive stops and recent traffic. A bus running about one headway late can alternate between two departures.
 
 ## Updates
 
@@ -44,12 +44,11 @@ python src/qa.py out/gtfs.zip --validator gtfs-validator-cli.jar --gtfsclean gtf
 python src/rt_live.py 8090      # realtime server, polls every 5 s
 python src/check_rt.py          # live trip updates against the published zip
 python src/holiday_check.py rec/vehicles-2026-12-25.jsonl   # which timetable the buses ran
-python src/eval_tracker.py rec/vehicles-2026-12-22.jsonl    # tracker accuracy and stability on a recording
-python src/bench.py prepare 2026-12-22 --history 2026-12-21 && python src/bench.py run 2026-12-22   # arrival prediction scores
+python src/bench.py prepare 2026-12-22 --history 2026-12-21 && python src/bench.py run 2026-12-22   # predictions and trips, scored
 python src/eta_eval.py 2026-12-22                             # app and live predictions against passes
 STELA_HOME=. python src/restart_test.py 2026-12-22 2026-12-21  # realtime server restarts without losing buses
 ```
 
-The realtime server predicts from the time buses took between stops (`src/predict.py`), learned from the positions it records. It saves its state so that a restart continues where it stopped. `bench.py`, `eta_eval.py` and `restart_test.py` need recordings under `rec/`.
+The realtime server predicts from the time buses took between stops (`src/predict.py`, `src/forecast.py`), learned from the positions it records. It saves its state so that a restart continues where it stopped. `bench.py`, `eta_eval.py` and `restart_test.py` need recordings under `rec/`.
 
 `gtfs_parts/` holds the fares and the holiday list.

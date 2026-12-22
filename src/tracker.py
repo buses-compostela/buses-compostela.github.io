@@ -7,8 +7,9 @@ Evidence per position fix:
 - delay plausibility (buses are rarely early; late up to a few minutes),
 - smooth delay change between fixes,
 - progress along the trip does not run backward,
-- anchor bonus: at the first stop of a trip with a small delay against its departure time.
-Costs decay (factor 0.9 per fix), so the best trip can change when a bus starts its next trip.
+- the trayecto the API reports: other trayectos are not considered,
+- how late the bus left the first stop: a cost fixed at departure.
+The other costs decay (factor 0.9 per fix).
 Usage as a replay:  venv/bin/python tracker.py rec/vehicles-YYYY-MM-DD.jsonl
 """
 import json, math, os, sys
@@ -17,8 +18,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rt_server as R
 
 LAT0, LON0 = 42.88, -8.54
-ANCHOR = True   # False: the anchor bonus is not applied (only used to test the prior)
 LOOP_BAND = 1500   # meters at either end of a loop shape searched for the two readings (start of lap, end of lap)
+START_M = 100      # m into the trip: up to here the bus has not left
+START_SD, START_CAP = 300, 4.0   # s late at departure that cost 1, and the most a late start can cost
+OTHER_ROUTE = 300  # m added to the distance between a bus and a fix that reports another trayecto
+FALLBACK = (-600, 3600)          # s early and late allowed for a bus nothing else fits
 LATE0 = 1500   # seconds late before the delay prior starts to penalize (heavy traffic in the center on 2026-12-21)
 KX, KY = 111320 * math.cos(math.radians(LAT0)), 110540
 def xy(lat, lon): return ((lon - LON0) * KX, (lat - LAT0) * KY)
@@ -50,8 +54,10 @@ def plausible(h):
     return not h.done and (-900 if h.prog < 150 else -300) <= h.delay <= 2400
 
 class Hyp:
-    __slots__ = ('cost', 'delay', 'prog', 'anchored', 't', 'done')
-    def __init__(s, cost, delay, prog, t): s.cost, s.delay, s.prog, s.anchored, s.t, s.done = cost, delay, prog, False, t, False
+    __slots__ = ('start', 'cost', 'delay', 'prog', 'anchored', 't', 'done')
+    def __init__(s, cost, delay, prog, t): s.start, s.cost, s.delay, s.prog, s.anchored, s.t, s.done = 0.0, cost, delay, prog, False, t, False
+    @property
+    def total(s): return s.cost + s.start
 
 class Track:
     _n = 0
@@ -70,8 +76,7 @@ def seconds_of_day(t):
     return (d - d.replace(hour=0, minute=0, second=0, microsecond=0)).total_seconds(), d
 
 class Tracker:
-    def __init__(self, anchor=True):
-        self.anchor = anchor   # False: no anchor bonus (used to test the prior against anchored ground truth)
+    def __init__(self):
         self.tracks = []
         self.cand_cache = {}
 
@@ -93,7 +98,7 @@ class Tracker:
                 if dt <= 0: continue
                 d = math.hypot(*[a - b for a, b in zip(xy(o['lat'], o['lon']), xy(tr.last[1], tr.last[2]))])
                 gate = 120 + (max(o['spd'], tr.last[3]) / 3.6) * dt * 1.5
-                if d <= gate: pairs.append((d, oi, tr))
+                if d <= gate: pairs.append((d + (OTHER_ROUTE if tr.tray != o['tray'] else 0), oi, tr))
         pairs.sort(key=lambda p: p[0])
         assigned = {}
         taken = set()
@@ -102,7 +107,7 @@ class Tracker:
             assigned[oi] = tr; taken.add(tr.id)
         for oi, o in enumerate(obs):
             if oi in assigned:
-                tr = assigned[oi]; tr.pts.append((o['t'], o['lat'], o['lon'], o['spd']))
+                tr = assigned[oi]; tr.tray = o['tray']; tr.pts.append((o['t'], o['lat'], o['lon'], o['spd']))
                 self.step(tr, o)
             else:
                 tr = Track(o['line'], o['tray'], o['t'], o['lat'], o['lon'], o['spd']); self.tracks.append(tr)
@@ -129,7 +134,8 @@ class Tracker:
         seen = set(); projs = {}
         n_prev = len(tr.pts) - 1
         best_prior = min((h.cost for h in tr.hyp.values()), default=0.0)
-        for tid in self.candidates(tr.line, d):
+        cands = self.candidates(tr.line, d); own = [t for t in cands if t.split('_')[1] == o['tray']]
+        for tid in own or cands:       # the API names the trayecto: another one only if this has no trips today
             seq = R.ST[tid]
             if not (seq[0][1] - 1500 <= s <= seq[-1][1] + 1500): continue
             tray = tid.split('_')[1]
@@ -155,7 +161,6 @@ class Tracker:
                 lo = -900 if prog < 150 else -60
                 if delay < lo: c += min(25.0, ((lo - delay) / 120.0) ** 2)
                 if delay > LATE0: c += min(25.0, ((delay - LATE0) / 450.0) ** 2)
-                if tray == o['tray']: c -= 0.3
                 if h is not None:
                     dt = max(1.0, o['t'] - h.t)
                     c += min(25.0, ((delay - h.delay) / (30.0 + 0.4 * dt)) ** 2)
@@ -167,8 +172,10 @@ class Tracker:
                 seen.add(tid); continue
             if h is None: h = Hyp(best_prior + (1.0 if n_prev >= 3 else 0.0) + 0.1 * c, delay, prog, o['t'])
             else: h.cost = 0.9 * h.cost + 0.1 * c
+            # Buses leave close to the timetable, whatever happens later. This cost is fixed at departure and does not fade.
+            if prog < START_M: h.start = min(START_CAP, (max(0.0, delay - 60) / START_SD) ** 2 + (max(0.0, -delay - 600) / 600) ** 2)
+            elif tid not in tr.hyp: h.start = min(START_CAP, ((delay - 60) / (3 * START_SD)) ** 2)     # first seen on the road
             if prog < 250 and -300 <= delay <= LATE0 and dist < 150:
-                if self.anchor: h.cost -= 0.15
                 h.anchored = True
             h.delay, h.prog, h.t = delay, max(prog, h.prog - 150) if h.prog is not None else prog, o['t']
             tr.hyp[tid] = h; seen.add(tid)
@@ -180,26 +187,23 @@ class Tracker:
     @staticmethod
     def best(tr):
         if not tr.hyp: return None
-        r = sorted((kv for kv in tr.hyp.items() if not kv[1].done), key=lambda kv: kv[1].cost)
+        r = sorted((kv for kv in tr.hyp.items() if not kv[1].done), key=lambda kv: kv[1].total)
         if not r: return None
-        margin = (r[1][1].cost - r[0][1].cost) if len(r) > 1 else 99.0
+        margin = (r[1][1].total - r[0][1].total) if len(r) > 1 else 99.0
         return r[0][0], r[0][1], margin
 
     UNMATCHED_COST = 9.0   # cost of leaving a bus without a trip; trips above this cost are not assigned in the first pass
 
-    def assignment(self, mode='full'):
-        """Bus-to-trip assignment, one bus per trip. Returns {track id: (trip, delay, anchored, margin, status)}.
-        Modes: 'greedy' (old), 'hungarian' (optimal per line), 'full' (default) = hungarian + relaxed delay limits for leftover
-        buses + layover buses linked to their next departure, 'order' = full + order repair (not better on ground truth)."""
-        if mode == 'greedy': return self._greedy()
+    def assignment(self):
+        """Bus-to-trip assignment, one bus per trip. Returns {track id: (trip, delay, anchored, margin, status)}: optimal per line,
+        then relaxed delay limits for leftover buses, buses waiting linked to their next departure, and a fallback."""
         out = self._hungarian()
-        if mode == 'hungarian': return out
-        if mode == 'order': self._repair_order(out)   # optional: scored slightly worse on anchored ground truth, so off by default
         self._relaxed(out)
         self._layover(out)
+        self._fallback(out)
         return self._debounce(out)
 
-    DEBOUNCE = 3   # polls; on 2026-12-21: 44% fewer flip-backs of a bus's published trip, right trip 94.0% -> 93.4%
+    DEBOUNCE = 3   # polls
     def _debounce(self, out):
         """Publish a bus's new trip only once the assignment has chosen it DEBOUNCE times in a row (call assignment() once per
         poll); until then keep the trip published before, unless another bus now publishes it (one bus per trip)."""
@@ -222,8 +226,9 @@ class Tracker:
                 other = held[e[0]]
                 keep = k if out.get(k) and out[k][0] == e[0] else other
                 drop = other if keep == k else k
-                res[drop] = out.get(drop) if out.get(drop) and out[drop][0] != e[0] else None
+                e2 = out.get(drop); res[drop] = e2 if e2 and e2[0] not in held else None
                 held[e[0]] = keep
+                if res[drop]: held[e2[0]] = drop
             else: held[e[0]] = k
         self._pub = {k: e for k, e in res.items() if e}
         return dict(self._pub)
@@ -233,74 +238,31 @@ class Tracker:
         b = self.best(tr)
         return (tid, h.delay, h.anchored, b[2] if b else 0.0, status)
 
-    def _greedy(self):
-        order = []
-        for tr in self.tracks:
-            b = self.best(tr) if tr.hyp else None
-            if b: order.append((b[2] + (0.5 if any(h.anchored for h in tr.hyp.values()) else 0), tr))
-        order.sort(key=lambda x: -x[0])
-        taken, out = set(), {}
-        for _, tr in order:
-            for tid, h in sorted(tr.hyp.items(), key=lambda kv: kv[1].cost):
-                if tid in taken or h.cost > 6.0 or not plausible(h): continue
-                taken.add(tid); out[tr.id] = self._entry(tr, tid); break
-        return out
-
     def _hungarian(self):
         out, by_line, U = {}, {}, self.UNMATCHED_COST
         for tr in self.tracks:
             if tr.hyp: by_line.setdefault(tr.line, []).append(tr)
         for line, trs in by_line.items():
-            trips = sorted({tid for tr in trs for tid, h in tr.hyp.items() if plausible(h) and h.cost <= U})
+            trips = sorted({tid for tr in trs for tid, h in tr.hyp.items() if plausible(h) and h.total <= U})
             if not trips: continue
             col = {t: j for j, t in enumerate(trips)}
             n, m = len(trs), len(trips) + len(trs)
             cost = [[1e6] * m for _ in range(n)]
             for i, tr in enumerate(trs):
                 for tid, h in tr.hyp.items():
-                    if tid in col: cost[i][col[tid]] = h.cost
+                    if tid in col: cost[i][col[tid]] = h.total
                 cost[i][len(trips) + i] = U
             for i, j in enumerate(hungarian(cost)):
                 if j < len(trips): out[trs[i].id] = self._entry(trs[i], trips[j])
         return out
-
-    def _repair_order(self, out, tol=2.5):
-        """Buses on the same trayecto do not overtake: the bus furthest along has the earliest trip. Swap the trips of an
-        inverted pair when that raises the total cost by at most `tol`."""
-        byid = {t.id: t for t in self.tracks}
-        for _ in range(4):
-            changed = False
-            groups = {}
-            for tid_, e in out.items():
-                if e[4] == 'running': groups.setdefault(e[0].split('_')[1], []).append(tid_)
-            for tray, ids in groups.items():
-                for x in range(len(ids)):
-                    for y in range(x + 1, len(ids)):
-                        i, j = ids[x], ids[y]
-                        ti, tj = out[i][0], out[j][0]
-                        hi, hj = byid[i].hyp[ti], byid[j].hyp[tj]
-                        si, sj = R.ST[ti][0][1], R.ST[tj][0][1]
-                        if hi.prog - hj.prog > 150 and si - sj >= 120:      # i is ahead on the road but holds the later trip
-                            lo_i, lo_j = byid[i], byid[j]
-                            if tj in lo_i.hyp and ti in lo_j.hyp and plausible(lo_i.hyp[tj]) and plausible(lo_j.hyp[ti]):
-                                new = lo_i.hyp[tj].cost + lo_j.hyp[ti].cost; old = hi.cost + hj.cost
-                                if new <= old + tol:
-                                    out[i] = self._entry(lo_i, tj); out[j] = self._entry(lo_j, ti); changed = True
-                        elif hj.prog - hi.prog > 150 and sj - si >= 120:
-                            lo_i, lo_j = byid[i], byid[j]
-                            if tj in lo_i.hyp and ti in lo_j.hyp and plausible(lo_i.hyp[tj]) and plausible(lo_j.hyp[ti]):
-                                new = lo_i.hyp[tj].cost + lo_j.hyp[ti].cost; old = hi.cost + hj.cost
-                                if new <= old + tol:
-                                    out[i] = self._entry(lo_i, tj); out[j] = self._entry(lo_j, ti); changed = True
-            if not changed: break
 
     def _relaxed(self, out):
         """Leftover buses: allow up to 60 min late (heavy traffic) and a higher cost, among trips nobody holds."""
         taken = {e[0] for e in out.values()}
         for tr in sorted(self.tracks, key=lambda t: t.id):
             if tr.id in out or not tr.hyp: continue
-            for tid, h in sorted(tr.hyp.items(), key=lambda kv: kv[1].cost):
-                if tid in taken or h.cost > self.UNMATCHED_COST + 3.0: continue
+            for tid, h in sorted(tr.hyp.items(), key=lambda kv: kv[1].total):
+                if tid in taken or h.total > self.UNMATCHED_COST + 3.0: continue
                 if not ((-1200 if h.prog < 150 else -600) <= h.delay <= 3600): continue
                 taken.add(tid); out[tr.id] = self._entry(tr, tid, 'relaxed'); break
 
@@ -327,6 +289,21 @@ class Tracker:
             if best:
                 taken.add(best[1])
                 out[tr.id] = (best[1], max(0.0, s - best[0]), False, 0.0, 'layover')
+
+    def _fallback(self, out):
+        """A bus on the road that nothing fits still gets a trip: the free one of its trayecto it is closest to in time."""
+        taken = {e[0] for e in out.values()}
+        for tr in self.tracks:
+            m = tr.lastprog.get(tr.tray)
+            if tr.id in out or m is None: continue
+            t = tr.last[0]; s, d = seconds_of_day(t); best = None
+            if not START_M < m < SH.length(tr.tray) - 300: continue
+            if SH.nearest(tr.tray, *xy(*tr.last[1:3]))[0] > 150: continue
+            for tid in self.candidates(tr.line, d):
+                if tid in taken or tid.split('_')[1] != tr.tray: continue
+                delay = s - sched_at(tid, m)[0]
+                if FALLBACK[0] <= delay <= FALLBACK[1] and (best is None or abs(delay) < abs(best[1])): best = (tid, delay)
+            if best: taken.add(best[0]); out[tr.id] = (*best, False, 0.0, 'fallback')
 
 def hungarian(cost):
     """Minimum-cost assignment of every row to a distinct column (rows <= columns). Returns the column of each row."""

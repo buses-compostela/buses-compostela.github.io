@@ -12,23 +12,26 @@ SRC = ['app', 'current', 'new', 'timetable']
 HORIZON = [(0, 2), (2, 5), (5, 10), (10, 15), (15, 20), (20, 30), (30, 60)]
 AHEAD = [(1, 2), (3, 5), (6, 10), (11, 15), (16, 20), (21, 30), (31, 99)]
 
-def st(rows, srcs): return {s: B.stats(rows, s) for s in srcs}
+# riders see the timetable for trips without prediction, so the page shows the *_feed scores under the short names
+FEED = {'current': 'current_feed', 'new': 'new_feed'}
+def st(rows, srcs, feed=True): return {s: B.stats(rows, FEED.get(s, s) if feed else s) for s in srcs}
 
 def day_data(spec):
     day, since, label = spec.split(':', 2)
     d = B.Day(day); S, X = B.run(d, since=float(since))
-    C = B.common(S, B.SCORED)
+    C = S       # every case with a known answer; a source without one counts as wrong
     lines = {l['codigo']: l['codigoPanel'] for l in json.load(open(os.path.join(os.path.dirname(OUT), '..', '..', 'data', 'lines.json')))}
     slices = [('All', C), ('First stop of a route (departures)', [r for r in C if r['first']]), ('Bus waiting at its first stop', [r for r in C if r['waiting']]),
               ('Mid-route stops', [r for r in C if not r['first']])]
     hour = lambda r: datetime.fromtimestamp(r['now'], B.R.TZ).hour
-    return dict(day=day, since=int(since), label=label, n=len(C), coverage={s: 100 * sum(r[s] is not None for r in S) / len(S) for s in ['app', 'current', 'new']},
-                slices=[dict(name=n, stats=st(v, SRC + ['current_feed', 'new_feed'])) for n, v in slices],
-                horizon=[dict(x=f'{a}–{b}', stats=st([r for r in C if (a * 60 if a else -1e9) <= r['app'] < b * 60], SRC[:3])) for a, b in HORIZON],
-                rides=[dict(x=f'{a}–{b}' if b < 99 else f'{a}+', stats=st([r for r in X if a <= r['ahead'] <= b], ['current', 'new'])) for a, b in AHEAD],
+    return dict(day=day, since=int(since), label=label, n=len(C), coverage={s: 100 * sum(r[s] is not None for r in S) / len(S) for s in SRC[:3]},
+                slices=[dict(name=n, stats=st(v, SRC)) for n, v in slices],
+                horizon=[dict(x=f'{a}–{b}', stats=st([r for r in C if (a * 60 if a else -1e9) <= r['actual'] < b * 60], SRC[:3])) for a, b in HORIZON],
+                rides=[dict(x=f'{a}–{b}' if b < 99 else f'{a}+', stats=st([r for r in X if a <= r['ahead'] <= b], ['current', 'new'], feed=False)) for a, b in AHEAD],
                 hours=[dict(x=f'{h:02d}', stats=st([r for r in C if hour(r) == h], SRC[:3])) for h in sorted({hour(r) for r in C}) if sum(hour(r) == h for r in C) >= 200],
                 lines=[dict(x=lines.get(l, l), stats=st([r for r in C if r['line'] == l], SRC[:3])) for l in sorted({r['line'] for r in C})],
-                jitter={s: B.jitter(C, s) for s in SRC[:3]}, ablations=B.ablations(d, float(since))), d
+                note='seen while choosing settings' if day in B.SEEN_DAYS else 'clean day, not used for any setting',
+                jitter={s: B.jitter(C, FEED.get(s, s)) for s in SRC[:3]}, ablations=B.ablations(d, float(since))), d
 
 def segments(day):
     """Every learned segment after replaying a day's stream, with its geometry."""

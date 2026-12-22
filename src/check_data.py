@@ -25,7 +25,7 @@ import rt_server as R, shapes as SH, tracker as T
 JUMP_S, OFF_M, END_M, NEAR_M = 600, 100, 800, 30
 GAP_M, GAP_N = 300, 20   # stretches to check: at least GAP_M of route with no position within NEAR_M where GAP_N were expected
 DEFAULT = ('jump', 'off', 'switch')   # event kinds in the default suspect definition
-STATUS = ['', 'running', 'relaxed', 'layover']   # how Tracker.assignment found the trip
+STATUS = ['', 'running', 'relaxed', 'layover', 'fallback']   # how Tracker.assignment found the trip
 KNOWN = [('000021', '210001', 6850, 8300, 'API route leaves the road the buses use')]   # stretches to inspect (line, trayecto, m, m)
 r5 = lambda v: round(v, 5)
 

@@ -11,7 +11,7 @@ H = tempfile.mkdtemp(); os.makedirs(f'{H}/rec'); os.makedirs(f'{H}/out')
 shutil.copy(f'{DATA}/out/gtfs.zip', f'{H}/out/'); shutil.copy(f'{DATA}/rec/vehicles-{prev}.jsonl', f'{H}/rec/')
 os.environ['STELA_HOME'] = H
 sys.path.insert(0, SRC)
-import rt_live as L, rt_server as R, tracker as T
+import forecast as F, rt_live as L, rt_server as R, tracker as T
 
 class Clock(datetime):      # load_model() takes the days before today: make "today" the tested day
     @classmethod
@@ -21,7 +21,7 @@ now, earlier = end.replace(tzinfo=R.TZ), stop.replace(tzinfo=R.TZ)
 full = open(f'{DATA}/rec/vehicles-{day}.jsonl').readlines()
 def write(until): open(f'{H}/rec/vehicles-{day}.jsonl', 'w').writelines(l for l in full if json.loads(l)['poll'][:19] < until.isoformat())
 def fresh(): L.TK, L.MODEL, L.SEEN = T.Tracker(), None, {}; L.ASG[0] = {}; L.STATE.pop('last_fix_poll', None); T.Track._n = 0
-def view(): return {(tr.line, tr.pts[-1][0], tr.pts[-1][1]): a[0] if a else None for tr, a, _ in L.running(now.timestamp())}
+def view(): return {(b.line, *b.fix[:2]): b.trip for b in F.buses(L.TK, L.ASG[0]) if now.timestamp() - b.fix[0] <= F.STALE}
 def compare(ref):
     v = view()
     return f'{sum(k in v and v[k] == t for k, t in ref.items())}/{len(ref)} buses with the same trip, {len(v)} in the other'

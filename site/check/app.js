@@ -12,7 +12,7 @@ const BIN_LABELS = ['under 20 m', '20 to 50 m', '50 to 100 m', '100 m and over']
 const KIND = {jump: ['delay jump', 'delay jumps'], off: ['off route', 'off route'], switch: ['trip change', 'trip changes'],
   tray: ['other trayecto', 'other trayecto']};
 const CLS = {suspect: '!', unmatched: '?', good: '✓'};
-const STATUS = ['', 'running', 'relaxed', 'layover'];
+const STATUS = ['', 'running', 'relaxed', 'layover', 'fallback'];
 const TRACK_LAYERS = ['tr-good', 'tr-unmatched', 'tr-suspect', 'sel-line'];
 
 const S = {idx: null, doc: null, docs: {}, tray: -1, from: 0, to: 0, track: -1, dist: 'da', focus: null,
