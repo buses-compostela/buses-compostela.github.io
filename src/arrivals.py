@@ -8,7 +8,7 @@ speeds agree with the mean speed, and bends when the bus is leaving or approachi
 stop, or ends just before it, passes it at that fix. A route's first stop is timed at departure. Fixes farther than OFF m from the shape are ignored.
 
 holdout() scores the interpolation: hide each middle fix of a chain and predict when the bus reached that point."""
-import collections, csv, io, math
+import bisect, collections, csv, io, math
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -16,6 +16,8 @@ TZ = ZoneInfo('Europe/Madrid')
 OFF = 40          # m from the shape
 MAX_GAP = 180     # s between chained fixes
 VMAX = 25         # m/s
+JOIN_GAP = 600    # s without a usable position after which two pieces are not joined into one run
+BACK = 300        # m a run may seem to go back where two pieces join
 EDGE = 60         # m: chain ends this close to a stop count as passing it
 DEP = 40          # m past the first stop: the bus has left
 KX, KY = 111320 * math.cos(math.radians(42.88)), 110540
@@ -117,6 +119,29 @@ def chains(rows, shapes):
         seen.add(k)
         c, _ = ch.add(r['line'], r['tray'], ts(r['pos_time']), r['lat'], r['lon'], r['spd'])
         if c and id(c) not in known: known.add(id(c)); out[(r['line'], r['tray'])].append(c)
+    return {k: join(v, shapes[k[1]][-1][2]) for k, v in out.items()}
+
+def join(cs, length):
+    """Chaining live cuts a run in pieces when a position jumps back, leaves the shape, or is missing for a while. Looking back, the
+    pieces of one bus are one run: each end is joined to the nearest start that a bus could have reached, closest in time first."""
+    pairs = []
+    for i, a in enumerate(cs):
+        for j, b in enumerate(cs):
+            dt, dm = b[0][0] - a[-1][0], b[0][1] - a[-1][1]
+            if i != j and 0 < dt <= JOIN_GAP and -BACK <= dm <= VMAX * dt and a[-1][1] < length - BACK: pairs.append((dt + max(0, -dm), i, j))
+    after, before = {}, {}
+    for _, i, j in sorted(pairs):
+        if i not in after and j not in before: after[i] = j; before[j] = i
+    out = []
+    for i in range(len(cs)):
+        if i in before: continue
+        run, k = Chain(cs[i]), i
+        while k in after:
+            k = after[k]; m = run[-1][1]
+            run += [(p[0], max(m, p[1]), *p[2:]) for p in cs[k]]
+            for x in range(len(run) - len(cs[k]) + 1, len(run)):           # progress never decreases
+                if run[x][1] < run[x - 1][1]: run[x] = (run[x][0], run[x - 1][1], *run[x][2:])
+        out.append(run)
     return out
 
 def time_at(a, b, m, speeds=True):
@@ -163,6 +188,33 @@ def arrivals(ch, stops):
             if x[0] - keep[-1][0] >= 90 or x[2] != keep[-1][2]: keep.append(x)
         out[k] = keep
     return out
+
+SLOW = 2.5        # m/s, stops included: a bus out of sight is given this long to have passed
+
+def unseen(ch, stops):
+    """{(stop_id, line): [(from, to)]}: times when a bus may have passed without being seen. It was between two positions far apart in
+    time, or its run begins or ends mid-route (signal lost, or the driver set the next route early)."""
+    out = collections.defaultdict(list)
+    for key, cs in ch.items():
+        S = stops.get(key, [])
+        for c in cs:
+            for a, b in zip(c, c[1:]):
+                if b[0] - a[0] > MAX_GAP:
+                    for i, _ in passes(a, b, S): out[(S[i][0], key[0])].append((a[0], b[0]))
+            if c[-1][1] - c[0][1] < 500: continue           # stood somewhere: not a run
+            for stop, m in S:
+                if m > c[-1][1] + EDGE: out[(stop, key[0])].append((c[-1][0], c[-1][0] + (m - c[-1][1]) / SLOW + 120))
+                if m < c[0][1] - EDGE: out[(stop, key[0])].append((c[0][0] - (c[0][1] - m) / SLOW - 120, c[0][0]))
+    return out
+
+def next_pass(times, windows, t, end, horizon=3600):
+    """Next pass at or after t - 30 s, from sorted times. None if there is none within the horizon, or if another bus may have passed
+    before it unseen: then the answer is not known. The same goes for the last hour before `end`, the end of the recording: only the
+    buses that came soon would count."""
+    if t > end - horizon: return None
+    i = bisect.bisect_left(times, t - 30)
+    if i == len(times) or times[i] - t > horizon: return None
+    return None if any(lo < times[i] and hi > t - 30 for lo, hi in windows) else times[i]
 
 def holdout(ch):
     """Absolute error (s) of three interpolations at hidden fixes: straight line, along the shape, along the shape with speeds."""

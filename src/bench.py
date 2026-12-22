@@ -19,7 +19,7 @@ import bisect, collections, gzip, json, math, os, pickle, random, sys, zipfile
 from datetime import datetime, timedelta
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from home import HOME
-from arrivals import KX, KY, ts, load_feed, chains, arrivals, passes
+from arrivals import KX, KY, ts, load_feed, chains, arrivals, passes, unseen, next_pass
 import forecast as F, predict as P, rt_server as R, tracker as T
 from forecast import midnight
 
@@ -96,6 +96,8 @@ class Truth:
         self.first = {(S[0][0], k[0]) for k, S in STOPS.items()}
         # where routes start, riders wait for departures: arrivals of buses ending there do not count
         self.times = {k: [t for t, _, dep, last in v if not (k in self.first and last)] for k, v in arrivals(by_key, STOPS).items()}
+        self.unseen = unseen(by_key, STOPS)
+        self.end = max(c[-1][0] for _, c in self.runs)
         self.at, self.passes, self.trip = {}, collections.defaultdict(list), {}
         for n, (key, c) in enumerate(self.runs):
             S = STOPS.get(key, []); left = None
@@ -113,10 +115,7 @@ class Truth:
         self.trip = {n: v for n, v in self.trip.items() if claims[v[0]] == 1}       # two buses, one departure: unknown
 
     def next(self, k, t):
-        a = self.times.get(k)
-        if not a: return None
-        i = bisect.bisect_left(a, t - 30)
-        return a[i] if i < len(a) and a[i] - t <= 3600 else None
+        return next_pass(self.times.get(k, []), self.unseen.get(k, []), t, self.end)
 
     def run_of(self, line, fix):
         """(run, progress) of a tracker's bus, by its last fix."""
@@ -162,10 +161,11 @@ def next_buses(fc, want, now, first):
             if eta >= -30 and (k not in out or eta < out[k][0]): out[k] = (eta, tid, f)
     return out
 
-def run(day, params=None, since=0, rides=True, **options):
+def run(day, params=None, since=0, rides=True, until=24, **options):
     """Predictions of one day with the given model parameters. Returns (stop rows, ride rows)."""
     model = P.Model(SHAPES, STOPS, params)
     t0 = midnight(next(e[1] for e in day.stream if e[0] == 'query')) + since * 3600
+    t1 = t0 + (until - since) * 3600
     live_started = False
     S, X = [], []
     for e in day.stream:
@@ -175,7 +175,7 @@ def run(day, params=None, since=0, rides=True, **options):
         elif e[0] == 'ride':
             _, now, key, _, prog, t = e
             later = day.rides.get((key, round(prog, 1), t))
-            if not rides or not later or now < t0: continue
+            if not rides or not later or not t0 <= now < t1: continue
             best = schedule_near(key[0], key[1], prog, t)
             if not best: continue
             tid, sched_now = best
@@ -190,7 +190,7 @@ def run(day, params=None, since=0, rides=True, **options):
                                   current=midnight(t) + sched[i] + (t - sched_now) - now))
         else:
             _, now, buses, queries = e
-            if now < t0: continue
+            if not t0 <= now < t1: continue
             want = {(q['stop'], q['line']) for q in queries}
             fcs = {'current': F.forecast(None, buses, now), 'new': F.forecast(model, buses, now, **options)}
             pred = {s: next_buses(fc, want, now, day.truth.first) for s, fc in fcs.items()}
@@ -220,7 +220,7 @@ def cause(truth, k, actual, now, r, f, buses):
     if n is None: return 'the bus that came is unclear'
     c = truth.runs[n][1]
     b = next((b for b in buses if now - b.fix[0] <= F.STALE and truth.run_of(b.line, b.fix)[0] == n), None)
-    came = 'not on its route yet' if c[0][0] > now else 'without recent position' if not b else 'without a trip' if not b.trip else 'on another trayecto' if b.trip.split('_')[1] != truth.runs[n][0][1] else 'on the road'
+    came = ('not on its route yet' if c[0][1] < 300 else 'that appeared mid-route') if c[0][0] > now else 'without recent position' if not b else 'without a trip' if not b.trip else 'on another trayecto' if b.trip.split('_')[1] != truth.runs[n][0][1] else 'on the road'
     return f'came: a bus {came}; shown: {what}'
 
 _tt = {}
@@ -309,10 +309,10 @@ def jitter(rows, src):
     v = sorted(max(x) - min(x) for x in g.values() if len(x) >= 3)
     return v[len(v) // 2] if v else None
 
-def ablations(day, since):
+def ablations(day, since, until=24):
     out = {}
     for name, params in [*ABLATIONS.items(), *OPTIONS.items()]:
-        S, X = run(day, None, since, **params) if name in OPTIONS else run(day, params, since)
+        S, X = run(day, None, since, until=until, **params) if name in OPTIONS else run(day, params, since, until=until)
         out[name] = dict(stops=stats(S, 'new_feed'), rides=stats(X, 'new'))
     return out
 

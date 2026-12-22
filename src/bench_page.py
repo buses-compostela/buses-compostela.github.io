@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Data for the prediction benchmark page (site/bench/, not linked from the site): bench.py scores and the segment times the model
-has learned. Usage: bench_page.py DAY:FROM_HOUR:LABEL ... (streams made by bench.py prepare; the last day's model is mapped)."""
-import collections, json, os, statistics, sys
+has learned. Usage: bench_page.py 'DAY|FROM_HOUR-TO_HOUR|LABEL|NOTE' ... (NOTE: whether the design saw this data; streams made by bench.py prepare; the last day's model is mapped)."""
+import collections, concurrent.futures, json, os, statistics, sys
 from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench as B, predict as P
@@ -17,8 +17,8 @@ FEED = {'current': 'current_feed', 'new': 'new_feed'}
 def st(rows, srcs, feed=True): return {s: B.stats(rows, FEED.get(s, s) if feed else s) for s in srcs}
 
 def day_data(spec):
-    day, since, label = spec.split(':', 2)
-    d = B.Day(day); S, X = B.run(d, since=float(since))
+    day, hours, label, note = spec.split('|'); since, until = map(float, hours.split('-'))
+    d = B.Day(day); S, X = B.run(d, since=since, until=until)
     C = S       # every case with a known answer; a source without one counts as wrong
     lines = {l['codigo']: l['codigoPanel'] for l in json.load(open(os.path.join(os.path.dirname(OUT), '..', '..', 'data', 'lines.json')))}
     slices = [('All', C), ('First stop of a route (departures)', [r for r in C if r['first']]), ('Bus waiting at its first stop', [r for r in C if r['waiting']]),
@@ -30,8 +30,8 @@ def day_data(spec):
                 rides=[dict(x=f'{a}–{b}' if b < 99 else f'{a}+', stats=st([r for r in X if a <= r['ahead'] <= b], ['current', 'new'], feed=False)) for a, b in AHEAD],
                 hours=[dict(x=f'{h:02d}', stats=st([r for r in C if hour(r) == h], SRC[:3])) for h in sorted({hour(r) for r in C}) if sum(hour(r) == h for r in C) >= 200],
                 lines=[dict(x=lines.get(l, l), stats=st([r for r in C if r['line'] == l], SRC[:3])) for l in sorted({r['line'] for r in C})],
-                note='seen while choosing settings' if day in B.SEEN_DAYS else 'clean day, not used for any setting',
-                jitter={s: B.jitter(C, FEED.get(s, s)) for s in SRC[:3]}, ablations=B.ablations(d, float(since))), d
+                note=note,
+                jitter={s: B.jitter(C, FEED.get(s, s)) for s in SRC[:3]}, ablations=B.ablations(d, since, until))
 
 def segments(day):
     """Every learned segment after replaying a day's stream, with its geometry."""
@@ -62,10 +62,9 @@ def segments(day):
     return out
 
 def main():
-    days, last = [], None
-    for spec in sys.argv[1:]:
-        data, last = day_data(spec); days.append(data)
-    segs = segments(last)
+    with concurrent.futures.ProcessPoolExecutor(4) as pool:
+        segs = pool.submit(segments, B.Day(sys.argv[-1].split('|')[0]))
+        days = list(pool.map(day_data, sys.argv[1:])); segs = segs.result()
     with open(OUT, 'w') as fh: json.dump(dict(params=P.P, days=days, segments=segs), fh, separators=(',', ':'), ensure_ascii=False)
     print(OUT, f'{os.path.getsize(OUT) / 1e3:.0f} kB, {len(segs)} segments')
 

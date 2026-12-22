@@ -8,10 +8,10 @@ t + seconds. Error is predicted minus actual (negative: the bus came later than 
 Prints the interpolation holdout error, the share of passes each source had a prediction for, and the errors over all cases (no
 prediction counts as an infinite error) by the actual time to arrival, which is the same for both sources.
 Usage: eta_eval.py DATE [DATE ...] (files under rec/, plain or .gz), with out/gtfs.zip for shapes and stops."""
-import bisect, collections, gzip, json, os, statistics, sys, zipfile
+import collections, gzip, json, os, statistics, sys, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from home import HOME
-from arrivals import ts, load_feed, chains, arrivals, holdout
+from arrivals import ts, load_feed, chains, arrivals, holdout, unseen, next_pass
 BUCKETS = [(0, 2), (2, 5), (5, 10), (10, 20), (20, 60)]
 
 def lines_of(path):
@@ -33,7 +33,8 @@ def main():
     for day in sys.argv[1:]:
         ch = chains((json.loads(l) for l in lines_of(f'{HOME}/rec/vehicles-{day}.jsonl')), shapes)
         arr = arrivals(ch, stops)
-        times = {k: [x[0] for x in v] for k, v in arr.items()}
+        times = {k: [x[0] for x in v] for k, v in arr.items()}; hidden = unseen(ch, stops)
+        end = max(c[-1][0] for cs in ch.values() for c in cs)
         rows, log = [], collections.defaultdict(dict)
         for l in lines_of(f'{HOME}/rec/eta-{day}.jsonl'):
             p = json.loads(l); log[p['t']][(p['stop'], p['line'])] = p
@@ -42,10 +43,9 @@ def main():
         for key, got in log.items():
             t = ts(key)
             for k in asked:        # also the ones the log lacks because neither source had an answer
-                a, p = times.get(k), got.get(k, dict(op_min=None, ours_s=None))
-                i = bisect.bisect_left(a, t - 30) if a else 0
-                if not a or i == len(a) or a[i] - t > 3600: continue
-                rows.append(dict(actual=a[i] - t, app=None if p['op_min'] is None else ts(p['op_time'] or p['t']) + 60 * p['op_min'] - t,
+                a, p = next_pass(times.get(k, []), hidden.get(k, []), t, end), got.get(k, dict(op_min=None, ours_s=None))
+                if a is None: continue
+                rows.append(dict(actual=a - t, app=None if p['op_min'] is None else ts(p['op_time'] or p['t']) + 60 * p['op_min'] - t,
                                  ours=p['ours_s']))
         print(f'\n== {day}')
         gaps = sorted(x[1] for v in arr.values() for x in v)

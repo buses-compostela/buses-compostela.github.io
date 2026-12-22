@@ -31,15 +31,14 @@ svg { display: block; width: 100%; height: auto; }
 </head>
 <body>
 <h1>Arrival prediction benchmark</h1>
-<p>Predicted against actual bus times in Santiago de Compostela. <b>New</b> is the model that learns the time between consecutive stops from recorded positions. <b>Current</b> repeats a bus's present delay to every later stop. <b>App</b> is the STELA Bus app. <b>Timetable</b> ignores real time.</p>
-<p>Error is predicted minus actual time, in seconds. Every prediction uses only positions received before it. Actual times are passes of the stop along the route, stopping or not, and departures at a route's first stop. The model's settings were chosen on the tuning day. Accurate (Caltrans) is the share of predictions with −60 ln(t + 1.3) ≤ actual − predicted ≤ 60 ln(t + 1.5), t in minutes to the predicted arrival.</p>
+<p>Predicted against actual bus times in Santiago de Compostela. <b>New</b> is the model that learns the time between consecutive stops from recorded positions. It also predicts trips that leave within the hour. <b>Constant delay</b> repeats a bus's present delay to every later stop. <b>App</b> is the STELA Bus app. <b>Timetable</b> ignores real time.</p>
+<p>Error is predicted minus actual time, in seconds. Every prediction uses only positions received before it. Actual times are passes of the stop along the route, stopping or not, and departures at a route's first stop. Where a trip has no prediction, the timetable counts, as in apps that read the feed. A source with no answer counts as wrong. A case is left out when a bus may have passed without being seen, because then the actual time is not known. Accurate (Caltrans) is the share of predictions with −60 ln(t + 1.3) ≤ actual − predicted ≤ 60 ln(t + 1.5), t in minutes to the predicted arrival.</p>
 <p><label>Day <select id="day"></select></label> <span class="note" id="cover"></span></p>
 
 <h2>Next bus at a stop</h2>
 <div id="slices"></div>
-<p class="note">"Feed reader" adds the timetable for trips that have no tracked bus, which is what a GTFS-Realtime client displays.</p>
 
-<h2>Median absolute error by how far ahead the app said the bus was (minutes)</h2>
+<h2>Median absolute error by how long until the bus came (minutes)</h2>
 <div id="horizon"></div>
 <h2>Same bus, by stops ahead</h2>
 <p class="note">No trip matching in the truth: from each sampled position, when that bus reached the stops after it.</p>
@@ -60,15 +59,17 @@ svg { display: block; width: 100%; height: auto; }
 <p class="note">Stretches between consecutive stops with at least 5 recorded runs. Click one for its numbers.</p>
 
 <h2>Limits</h2>
-<p>There is under one day of history before the held-out day, so day-of-week and hour-of-day effects are not learned. Trips are inferred, because the source has no trip id. The error at the next stops includes the 16 s median gap between position fixes. At first stops there are few departures to score, and the plain timetable is still closer than the model there. The tuning rule was fixed in advance, but bugs in the scoring and the model were fixed after the held-out day had been scored once, so it is not untouched.</p>
+<p>The recordings cover under two days, so day-of-week and hour-of-day effects are not learned. Two of the three periods were studied while designing the method. Only Dec 22 from 12:00 is an independent check, and 36 minutes are too few to conclude from. Trips are inferred, because the source has no trip id. The error at the next stops includes the 16 s median gap between position fixes. Buses that never report a position are missing from the actual times.</p>
 <div id="tip"></div>
 
 <script>
-const NAMES = {app: 'App', current: 'Current', new: 'New', timetable: 'Timetable', current_feed: 'Current, feed reader', new_feed: 'New, feed reader'};
+const NAMES = {app: 'App', current: 'Constant delay', new: 'New', timetable: 'Timetable'};
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const key = s => `<span class="key" style="background:var(--${s.replace('_feed', '')})"></span>`;
 const num = (v, d = 0) => v == null ? '–' : v.toFixed(d);
+const sec = v => v == null ? 'no answer' : Math.abs(v) > 3600 ? 'over 1 h' : v.toFixed(0) + ' s';
+const drawn = st => st && st.median != null && st.median <= 3600;      // otherwise most cases have no usable answer: a gap in the line
 let data;
 
 function tip(e, html) { const t = $('tip'); t.style.display = html ? 'block' : 'none'; if (!html) return; t.innerHTML = html;
@@ -79,45 +80,45 @@ function table(head, rows) { return `<div class="scroll"><table><thead><tr>${hea
 function statTable(stats) {
   return table(['', 'Predictions', 'Bias', 'Median error', '90th percentile', 'Within 60 s', 'Over 5 min', 'Accurate (Caltrans)'],
     Object.entries(stats).filter(([, v]) => v).map(([s, v]) => [key(s) + NAMES[s], v.n.toLocaleString('en-US'), (v.bias > 0 ? '+' : '') + num(v.bias) + ' s',
-      num(v.median) + ' s', num(v.p90) + ' s', num(v.within60, 1) + '%', num(v.over300, 1) + '%', num(v.reliable, 1) + '%']));
+      sec(v.median), sec(v.p90), num(v.within60, 1) + '%', num(v.over300, 1) + '%', num(v.reliable, 1) + '%']));
 }
 
 function lines(el, groups, srcs, xlabel) {
   const W = 860, H = 250, L = 44, R = 70, T = 10, B = 34;
-  const vals = groups.flatMap(g => srcs.map(s => g.stats[s]?.median)).filter(v => v != null);
+  const vals = groups.flatMap(g => srcs.filter(s => drawn(g.stats[s])).map(s => g.stats[s].median));
   const top = Math.ceil(Math.max(...vals) / 50) * 50;
   const x = i => L + (W - L - R) * (i + .5) / groups.length, y = v => T + (H - T - B) * (1 - v / top);
   let s = '';
   for (let k = 0; k <= 4; k++) { const v = top * k / 4; s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#666">${Math.round(v)} s</text>`; }
   groups.forEach((g, i) => s += `<text x="${x(i)}" y="${H - 18}" text-anchor="middle" font-size="11" fill="#666">${g.x}</text>`);
   s += `<text x="${(L + W - R) / 2}" y="${H - 3}" text-anchor="middle" font-size="11" fill="#666">${xlabel}</text>`;
-  const ends = srcs.map(n => ({n, y: y(groups.at(-1).stats[n].median)})).sort((a, b) => a.y - b.y);
+  const ends = srcs.filter(n => drawn(groups.at(-1).stats[n])).map(n => ({n, y: y(groups.at(-1).stats[n].median)})).sort((a, b) => a.y - b.y);
   ends.forEach((e, i) => { if (i) e.y = Math.max(e.y, ends[i - 1].y + 13); });
   for (const n of srcs) {
-    const pts = groups.map((g, i) => g.stats[n] ? `${x(i)},${y(g.stats[n].median)}` : null).filter(Boolean);
-    s += `<polyline points="${pts.join(' ')}" fill="none" stroke="var(--${n})" stroke-width="2"/>`;
-    groups.forEach((g, i) => { if (g.stats[n]) s += `<circle cx="${x(i)}" cy="${y(g.stats[n].median)}" r="4" fill="var(--${n})" stroke="#fff" stroke-width="2"/>`; });
+    const path = groups.map((g, i) => drawn(g.stats[n]) ? `${i && drawn(groups[i - 1].stats[n]) ? 'L' : 'M'}${x(i)},${y(g.stats[n].median)}` : '').join('');
+    s += `<path d="${path}" fill="none" stroke="var(--${n})" stroke-width="2"/>`;
+    groups.forEach((g, i) => { if (drawn(g.stats[n])) s += `<circle cx="${x(i)}" cy="${y(g.stats[n].median)}" r="4" fill="var(--${n})" stroke="#fff" stroke-width="2"/>`; });
   }
   ends.forEach(e => s += `<text x="${x(groups.length - 1) + 10}" y="${e.y + 4}" font-size="12" fill="#191919">${NAMES[e.n]}</text>`);
   groups.forEach((g, i) => s += `<rect data-i="${i}" x="${x(i) - (W - L - R) / groups.length / 2}" y="${T}" width="${(W - L - R) / groups.length}" height="${H - T - B}" fill="transparent"/>`);
   el.innerHTML = `<div class="legend">${srcs.map(n => `<span>${key(n)}${NAMES[n]}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${H}" role="img">${s}</svg>
-    <details><summary>Table</summary>${table([xlabel, ...srcs.map(n => NAMES[n]), 'Predictions'], groups.map(g => [g.x, ...srcs.map(n => num(g.stats[n]?.median) + ' s'), g.stats[srcs.at(-1)]?.n ?? '–']))}</details>`;
+    <details><summary>Table</summary>${table([xlabel, ...srcs.map(n => NAMES[n]), 'Predictions'], groups.map(g => [g.x, ...srcs.map(n => sec(g.stats[n]?.median)), g.stats[srcs.at(-1)]?.n ?? '–']))}</details>`;
   el.querySelectorAll('rect').forEach(r => { const g = groups[r.dataset.i];
-    r.onmousemove = e => tip(e, `<b>${g.x}</b><br>` + srcs.filter(n => g.stats[n]).map(n => `${key(n)}${NAMES[n]} ${num(g.stats[n].median)} s (n ${g.stats[n].n})`).join('<br>'));
+    r.onmousemove = e => tip(e, `<b>${g.x}</b><br>` + srcs.filter(n => g.stats[n]).map(n => `${key(n)}${NAMES[n]} ${sec(g.stats[n].median)} (n ${g.stats[n].n})`).join('<br>'));
     r.onmouseleave = () => tip(); });
 }
 
 function show(i) {
   const d = data.days[i];
-  $('cover').textContent = d.note ? `${d.n.toLocaleString('en-US')} cases, all those with a known answer (${d.note}). A trip without a prediction shows its timetable, as in apps.` : `${d.n.toLocaleString('en-US')} cases where app, current, new, and timetable all have a value. Share of all cases with a prediction: app ${num(d.coverage.app)}%, current and new ${num(d.coverage.new)}%.`;
+  $('cover').textContent = `${d.n.toLocaleString('en-US')} cases. ${d.note}`;
   $('slices').innerHTML = d.slices.filter(s => s.stats.new).map(s => `<p><b>${s.name}</b></p>${statTable(s.stats)}`).join('');
-  lines($('horizon'), d.horizon, ['app', 'current', 'new'], d.note ? 'Bus came after, minutes' : 'App prediction, minutes');
+  lines($('horizon'), d.horizon, ['app', 'current', 'new'], 'Bus came after, minutes');
   lines($('rides'), d.rides, ['current', 'new'], 'Stops ahead');
   lines($('hours'), d.hours, ['app', 'current', 'new'], 'Hour');
-  $('lines').innerHTML = table(['Line', 'Predictions', 'App', 'Current', 'New'], d.lines.filter(l => l.stats.new).map(l => [esc(l.x), l.stats.new.n, ...['app', 'current', 'new'].map(n => num(l.stats[n].median) + ' s')]));
+  $('lines').innerHTML = table(['Line', 'Predictions', 'App', 'Constant delay', 'New'], d.lines.filter(l => l.stats.new).map(l => [esc(l.x), l.stats.new.n, ...['app', 'current', 'new'].map(n => sec(l.stats[n]?.median))]));
   $('ablations').innerHTML = table(['Variant', 'Stops: median error', 'Stops: mean, capped at 10 min', 'Same bus: median error', 'Same bus: mean, capped'],
     Object.entries(d.ablations).map(([n, v]) => [n, num(v.stops.median) + ' s', num(v.stops.capped) + ' s', num(v.rides.median) + ' s', num(v.rides.capped) + ' s']));
-  $('jitter').textContent = `How much the predicted time of one arrival moves during its last 10 minutes (median range): app ${num(d.jitter.app)} s, current ${num(d.jitter.current)} s, new ${num(d.jitter.new)} s.`;
+  $('jitter').textContent = `How much the predicted time of one arrival moves during its last 10 minutes (median range): app ${num(d.jitter.app)} s, constant delay ${num(d.jitter.current)} s, new ${num(d.jitter.new)} s.`;
 }
 
 const METRICS = {
