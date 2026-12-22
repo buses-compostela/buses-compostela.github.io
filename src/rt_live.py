@@ -273,7 +273,9 @@ def preload(since=None, now=None):
     for j, poll in enumerate(order):
         obs = []
         for r in polls[poll]:
-            SEEN[(r['line'], r['pos_time'], r['lat'], r['lon'])] = None; n += 1
+            k = (r['line'], r['pos_time'], r['lat'], r['lon'])
+            if k in SEEN: continue      # recorded twice: taking it again would start a second track
+            SEEN[k] = None; n += 1
             obs.append(dict(line=r['line'], tray=r['tray'], lat=r['lat'], lon=r['lon'], spd=r['spd'] or 0, hdg=r['hdg'] or 0,
                             t=datetime.fromisoformat(r['pos_time']).replace(tzinfo=R.TZ).timestamp()))
         tp = datetime.fromisoformat(poll).timestamp()
