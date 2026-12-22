@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Arrival prediction benchmark</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css" integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js" integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" crossorigin="anonymous"></script>
+<style>
+:root { color-scheme: light; --ink: #191919; --ink2: #666; --grid: #e7e7e7; --axis: #c2c2c2;
+  --app: #257de0; --current: #f47230; --new: #00b894; --timetable: #8a8a8a; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { margin: 0 auto; max-width: 900px; padding: 16px; color: var(--ink); background: #fff; font-size: 14px; line-height: 1.45; }
+h1 { font-size: 20px; margin: 0 0 6px; } h2 { font-size: 16px; margin: 28px 0 6px; } p { margin: 6px 0; }
+.note { color: var(--ink2); font-size: 13px; }
+select { font: inherit; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th { text-align: right; color: var(--ink2); font-weight: 600; border-bottom: 1px solid var(--axis); padding: 3px 6px; }
+td { text-align: right; border-bottom: 1px solid var(--grid); padding: 3px 6px; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+.legend { display: flex; gap: 14px; margin: 6px 0; font-size: 13px; }
+svg { display: block; width: 100%; height: auto; }
+#tip { position: fixed; pointer-events: none; background: #fff; border: 1px solid var(--grid); border-radius: 4px; padding: 5px 8px; font-size: 12px;
+  box-shadow: 0 1px 5px rgba(0,0,0,.15); display: none; font-variant-numeric: tabular-nums; z-index: 5; }
+#map { height: 540px; border: 1px solid var(--grid); border-radius: 6px; }
+#ramp { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 6px 0; } #ramp i { width: 28px; height: 8px; display: inline-block; }
+</style>
+</head>
+<body>
+<h1>Arrival prediction benchmark</h1>
+<p>Predicted against actual bus times in Santiago de Compostela. <b>New</b> is the model that learns the time between consecutive stops from recorded positions. <b>Current</b> repeats a bus's present delay to every later stop. <b>App</b> is the STELA Bus app. <b>Timetable</b> ignores real time.</p>
+<p>Error is predicted minus actual time, in seconds. Every prediction uses only positions received before it. Actual times are passes of the stop along the route, stopping or not, and departures at a route's first stop. The model's settings were chosen on the tuning day. Accurate (Caltrans) is the share of predictions with −60 ln(t + 1.3) ≤ actual − predicted ≤ 60 ln(t + 1.5), t in minutes to the predicted arrival.</p>
+<p><label>Day <select id="day"></select></label> <span class="note" id="cover"></span></p>
+
+<h2>Next bus at a stop</h2>
+<div id="slices"></div>
+<p class="note">"Feed reader" adds the timetable for trips that have no tracked bus, which is what a GTFS-Realtime client displays.</p>
+
+<h2>Median absolute error by how far ahead the app said the bus was (minutes)</h2>
+<div id="horizon"></div>
+<h2>Same bus, by stops ahead</h2>
+<p class="note">No trip matching in the truth: from each sampled position, when that bus reached the stops after it.</p>
+<div id="rides"></div>
+<h2>By hour of day</h2>
+<div id="hours"></div>
+<h2>By line</h2>
+<div id="lines" class="scroll"></div>
+<h2>Model with one part removed</h2>
+<div id="ablations" class="scroll"></div>
+<h2>Stability</h2>
+<p id="jitter"></p>
+
+<h2>Learned segment times</h2>
+<p><label>Color by <select id="metric"><option value="kmh">median speed, stops included</option><option value="spread">spread of times (80th minus 20th percentile, per km)</option><option value="ratio">median time over timetable time</option></select></label></p>
+<div id="ramp"></div>
+<div id="map"></div>
+<p class="note">Stretches between consecutive stops with at least 5 recorded runs. Click one for its numbers.</p>
+
+<h2>Limits</h2>
+<p>There is under one day of history before the held-out day, so day-of-week and hour-of-day effects are not learned. Trips are inferred, because the source has no trip id. The error at the next stops includes the 16 s median gap between position fixes. At first stops there are few departures to score, and the plain timetable is still closer than the model there. The tuning rule was fixed in advance, but bugs in the scoring and the model were fixed after the held-out day had been scored once, so it is not untouched.</p>
+<div id="tip"></div>
+
+<script>
+const NAMES = {app: 'App', current: 'Current', new: 'New', timetable: 'Timetable', current_feed: 'Current, feed reader', new_feed: 'New, feed reader'};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const key = s => `<span class="key" style="background:var(--${s.replace('_feed', '')})"></span>`;
+const num = (v, d = 0) => v == null ? '–' : v.toFixed(d);
+let data;
+
+function tip(e, html) { const t = $('tip'); t.style.display = html ? 'block' : 'none'; if (!html) return; t.innerHTML = html;
+  t.style.left = Math.min(e.clientX + 12, innerWidth - t.offsetWidth - 8) + 'px'; t.style.top = e.clientY + 12 + 'px'; }
+
+function table(head, rows) { return `<div class="scroll"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`; }
+
+function statTable(stats) {
+  return table(['', 'Predictions', 'Bias', 'Median error', '90th percentile', 'Within 60 s', 'Over 5 min', 'Accurate (Caltrans)'],
+    Object.entries(stats).filter(([, v]) => v).map(([s, v]) => [key(s) + NAMES[s], v.n.toLocaleString('en-US'), (v.bias > 0 ? '+' : '') + num(v.bias) + ' s',
+      num(v.median) + ' s', num(v.p90) + ' s', num(v.within60, 1) + '%', num(v.over300, 1) + '%', num(v.reliable, 1) + '%']));
+}
+
+function lines(el, groups, srcs, xlabel) {
+  const W = 860, H = 250, L = 44, R = 70, T = 10, B = 34;
+  const vals = groups.flatMap(g => srcs.map(s => g.stats[s]?.median)).filter(v => v != null);
+  const top = Math.ceil(Math.max(...vals) / 50) * 50;
+  const x = i => L + (W - L - R) * (i + .5) / groups.length, y = v => T + (H - T - B) * (1 - v / top);
+  let s = '';
+  for (let k = 0; k <= 4; k++) { const v = top * k / 4; s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#666">${Math.round(v)} s</text>`; }
+  groups.forEach((g, i) => s += `<text x="${x(i)}" y="${H - 18}" text-anchor="middle" font-size="11" fill="#666">${g.x}</text>`);
+  s += `<text x="${(L + W - R) / 2}" y="${H - 3}" text-anchor="middle" font-size="11" fill="#666">${xlabel}</text>`;
+  const ends = srcs.map(n => ({n, y: y(groups.at(-1).stats[n].median)})).sort((a, b) => a.y - b.y);
+  ends.forEach((e, i) => { if (i) e.y = Math.max(e.y, ends[i - 1].y + 13); });
+  for (const n of srcs) {
+    const pts = groups.map((g, i) => g.stats[n] ? `${x(i)},${y(g.stats[n].median)}` : null).filter(Boolean);
+    s += `<polyline points="${pts.join(' ')}" fill="none" stroke="var(--${n})" stroke-width="2"/>`;
+    groups.forEach((g, i) => { if (g.stats[n]) s += `<circle cx="${x(i)}" cy="${y(g.stats[n].median)}" r="4" fill="var(--${n})" stroke="#fff" stroke-width="2"/>`; });
+  }
+  ends.forEach(e => s += `<text x="${x(groups.length - 1) + 10}" y="${e.y + 4}" font-size="12" fill="#191919">${NAMES[e.n]}</text>`);
+  groups.forEach((g, i) => s += `<rect data-i="${i}" x="${x(i) - (W - L - R) / groups.length / 2}" y="${T}" width="${(W - L - R) / groups.length}" height="${H - T - B}" fill="transparent"/>`);
+  el.innerHTML = `<div class="legend">${srcs.map(n => `<span>${key(n)}${NAMES[n]}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${H}" role="img">${s}</svg>
+    <details><summary>Table</summary>${table([xlabel, ...srcs.map(n => NAMES[n]), 'Predictions'], groups.map(g => [g.x, ...srcs.map(n => num(g.stats[n]?.median) + ' s'), g.stats[srcs.at(-1)]?.n ?? '–']))}</details>`;
+  el.querySelectorAll('rect').forEach(r => { const g = groups[r.dataset.i];
+    r.onmousemove = e => tip(e, `<b>${g.x}</b><br>` + srcs.filter(n => g.stats[n]).map(n => `${key(n)}${NAMES[n]} ${num(g.stats[n].median)} s (n ${g.stats[n].n})`).join('<br>'));
+    r.onmouseleave = () => tip(); });
+}
+
+function show(i) {
+  const d = data.days[i];
+  $('cover').textContent = `${d.n.toLocaleString('en-US')} cases where app, current, new, and timetable all have a value. Share of all cases with a prediction: app ${num(d.coverage.app)}%, current and new ${num(d.coverage.new)}%.`;
+  $('slices').innerHTML = d.slices.filter(s => s.stats.new).map(s => `<p><b>${s.name}</b></p>${statTable(s.stats)}`).join('');
+  lines($('horizon'), d.horizon, ['app', 'current', 'new'], 'App prediction, minutes');
+  lines($('rides'), d.rides, ['current', 'new'], 'Stops ahead');
+  lines($('hours'), d.hours, ['app', 'current', 'new'], 'Hour');
+  $('lines').innerHTML = table(['Line', 'Predictions', 'App', 'Current', 'New'], d.lines.filter(l => l.stats.new).map(l => [esc(l.x), l.stats.new.n, ...['app', 'current', 'new'].map(n => num(l.stats[n].median) + ' s')]));
+  $('ablations').innerHTML = table(['Variant', 'Stops: median error', 'Stops: mean, capped at 10 min', 'Same bus: median error', 'Same bus: mean, capped'],
+    Object.entries(d.ablations).map(([n, v]) => [n, num(v.stops.median) + ' s', num(v.stops.capped) + ' s', num(v.rides.median) + ' s', num(v.rides.capped) + ' s']));
+  $('jitter').textContent = `How much the predicted time of one arrival moves during its last 10 minutes (median range): app ${num(d.jitter.app)} s, current ${num(d.jitter.current)} s, new ${num(d.jitter.new)} s.`;
+}
+
+const METRICS = {
+  kmh: {get: s => s.kmh, stops: [8, 12, 16, 22, 30], unit: 'km/h', reverse: true},
+  spread: {get: s => (s.hi - s.lo) / s.len * 1000, stops: [40, 70, 110, 160, 240], unit: 's per km'},
+  ratio: {get: s => s.sched ? s.med / s.sched : null, stops: [.7, .9, 1.1, 1.4, 1.8], unit: '× timetable'},
+};
+const BLUES = ['#84b9f3', '#519ced', '#257de0', '#1b64be', '#0e3d7e'];
+
+function map() {
+  const m = new maplibregl.Map({container: 'map', style: 'https://tiles.openfreemap.org/styles/positron', center: [-8.54, 42.88], zoom: 12.6});
+  m.addControl(new maplibregl.NavigationControl({showCompass: false}));
+  const paint = () => {
+    const k = $('metric').value, c = METRICS[k], colors = c.reverse ? [...BLUES].reverse() : BLUES;
+    m.getSource('seg').setData({type: 'FeatureCollection', features: data.segments.map((s, i) => ({type: 'Feature', properties: {i, v: c.get(s)}, geometry: {type: 'LineString', coordinates: s.pts}})).filter(f => f.properties.v != null)});
+    m.setPaintProperty('seg', 'line-color', ['interpolate', ['linear'], ['get', 'v'], ...c.stops.flatMap((v, i) => [v, colors[i]])]);
+    $('ramp').innerHTML = c.stops.map((v, i) => `<i style="background:${colors[i]}"></i>${v}`).join(' ') + ` ${c.unit}`;
+  };
+  m.on('load', () => {
+    m.addSource('seg', {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+    m.addLayer({id: 'seg', type: 'line', source: 'seg', layout: {'line-cap': 'round'}, paint: {'line-width': 4, 'line-offset': 2.5}});
+    paint(); $('metric').onchange = paint;
+    m.on('click', 'seg', e => { const s = data.segments[e.features[0].properties.i];
+      new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>${esc(s.a)} → ${esc(s.b)}</b><br>Lines ${s.lines.map(esc).join(', ')}<br>${s.len} m, ${s.n} runs<br>median ${s.med} s (${s.kmh} km/h)<br>20th to 80th percentile ${s.lo} to ${s.hi} s<br>timetable ${s.sched} s`).addTo(m); });
+    m.on('mouseenter', 'seg', () => m.getCanvas().style.cursor = 'pointer'); m.on('mouseleave', 'seg', () => m.getCanvas().style.cursor = '');
+  });
+}
+
+fetch('data.json').then(r => r.json()).then(j => {
+  data = j;
+  $('day').innerHTML = j.days.map((d, i) => `<option value="${i}">${esc(d.label)}</option>`).join('');
+  $('day').value = j.days.length - 1; $('day').onchange = () => show(+$('day').value);
+  show(j.days.length - 1); map();
+});
+</script>
+</body>
+</html>
