@@ -19,12 +19,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from google.protobuf.json_format import MessageToDict
 from google.transit import gtfs_realtime_pb2 as rt
 
-TK = T.Tracker(); LOCK = threading.Lock(); SEEN = set(); ASG = [{}]
+TK = T.Tracker(); LOCK = threading.Lock(); SEEN = {}; ASG = [{}]
 MODEL = None   # predict.Model, set at start up
 HISTORY_DAYS = 7
 STATE = {'polls': 0, 'last_poll': None, 'error': None}
 
 STOP = threading.Event()
+
+def forget():
+    """Drops the oldest half once 50,000 fixes are remembered. The recent ones must stay: a parked bus repeats its fix on every
+    poll, and taking it again would start a second track for it."""
+    if len(SEEN) > 50000:
+        for k in list(SEEN)[:len(SEEN) - 25000]: del SEEN[k]
 
 def poll_loop():
     saved = time.time()
@@ -38,14 +44,14 @@ def poll_loop():
                 if v.get('codigoEmpresa') != '0001': continue
                 k = (v['codigoLinea'], v['fechaPosicion'], v['latitud'], v['longitud'])
                 if k in SEEN: continue
-                SEEN.add(k)
+                SEEN[k] = None
                 rec.append(json.dumps({'poll': nowd.isoformat(timespec='seconds'), 'line': v['codigoLinea'], 'tray': v['codigoTrayecto'], 'lat': v['latitud'],
                                        'lon': v['longitud'], 'hdg': v.get('rumbo'), 'spd': v.get('velocidad'), 'pos_time': v['fechaPosicion']}))
                 obs.append(dict(line=v['codigoLinea'], tray=v['codigoTrayecto'], lat=v['latitud'], lon=v['longitud'], spd=v.get('velocidad') or 0,
                                 hdg=v.get('rumbo') or 0, t=datetime.fromisoformat(v['fechaPosicion']).replace(tzinfo=R.TZ).timestamp()))
             if rec:
                 with open(f'{R.ROOT}/rec/vehicles-{nowd.date()}.jsonl', 'a') as fh: fh.write('\n'.join(rec) + '\n')
-            if len(SEEN) > 50000: SEEN.clear()
+            forget()
             with LOCK:
                 TK.associate(obs, time.time())
                 ASG[0] = TK.assignment()            # once per poll: the tracker debounces trip changes over polls
@@ -209,7 +215,7 @@ def feed():
     return stops, shapes
 
 # Saved state: what the tracker and the model hold, so that a restart continues where it stopped.
-STATE_VERSION, SAVE_EVERY, TRACK_HISTORY = 1, 60, 7200
+STATE_VERSION, SAVE_EVERY, TRACK_HISTORY = 2, 60, 7200
 SAVE_LOCK = threading.Lock()
 
 def state_file(): return f'{R.ROOT}/rec/state.pkl'
@@ -249,7 +255,7 @@ def restore_state(now):
     except FileNotFoundError: return None
     except Exception as e:
         print(f'saved state not used: {type(e).__name__}: {e}', flush=True)
-        TK, MODEL, SEEN = T.Tracker(), None, set(); ASG[0] = {}
+        TK, MODEL, SEEN = T.Tracker(), None, {}; ASG[0] = {}
         return None
 
 def preload(since=None, now=None):
@@ -267,7 +273,7 @@ def preload(since=None, now=None):
     for j, poll in enumerate(order):
         obs = []
         for r in polls[poll]:
-            SEEN.add((r['line'], r['pos_time'], r['lat'], r['lon'])); n += 1
+            SEEN[(r['line'], r['pos_time'], r['lat'], r['lon'])] = None; n += 1
             obs.append(dict(line=r['line'], tray=r['tray'], lat=r['lat'], lon=r['lon'], spd=r['spd'] or 0, hdg=r['hdg'] or 0,
                             t=datetime.fromisoformat(r['pos_time']).replace(tzinfo=R.TZ).timestamp()))
         tp = datetime.fromisoformat(poll).timestamp()
@@ -277,6 +283,7 @@ def preload(since=None, now=None):
             TK.associate(obs, tp)
             if since is not None or j >= len(order) - 10: ASG[0] = TK.assignment()     # warms the debounce of published trips
         STATE['last_fix_poll'] = poll
+    forget()
     return n
 
 def start():
