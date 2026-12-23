@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Data for the prediction benchmark page (site/bench/, not linked from the site): bench.py scores and the segment times the model
+"""Data for the prediction benchmark page (site/bench/): bench.py scores and the segment times the model
 has learned. Usage: bench_page.py 'DAY|FROM_HOUR-TO_HOUR|LABEL|NOTE' ... (NOTE: whether the design saw this data; streams made by bench.py prepare; the last day's model is mapped)."""
 import collections, concurrent.futures, json, os, statistics, sys
 from datetime import datetime

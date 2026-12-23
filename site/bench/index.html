@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
 <link rel="icon" href="data:,">
 <title>Arrival prediction benchmark</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css" integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
@@ -12,7 +11,7 @@
 :root { color-scheme: light; --ink: #191919; --ink2: #666; --grid: #e7e7e7; --axis: #c2c2c2;
   --app: #257de0; --current: #f47230; --new: #00b894; --timetable: #8a8a8a; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
 body { margin: 0 auto; max-width: 900px; padding: 16px; color: var(--ink); background: #fff; font-size: 14px; line-height: 1.45; }
-h1 { font-size: 20px; margin: 0 0 6px; } h2 { font-size: 16px; margin: 28px 0 6px; } p { margin: 6px 0; }
+h1 { font-size: 20px; margin: 0 0 6px; } h2 { font-size: 16px; margin: 28px 0 6px; } p { margin: 6px 0; } ul { margin: 6px 0; padding-left: 20px; } li { margin: 3px 0; } a { color: #1b64be; }
 .note { color: var(--ink2); font-size: 13px; }
 select { font: inherit; }
 .scroll { overflow-x: auto; }
@@ -30,40 +29,69 @@ svg { display: block; width: 100%; height: auto; }
 </style>
 </head>
 <body>
+<p><a href="../">Santiago de Compostela bus feeds</a></p>
 <h1>Arrival prediction benchmark</h1>
-<p>Predicted against actual bus times in Santiago de Compostela. <b>New</b> is the model that learns the time between consecutive stops from recorded positions. It also predicts trips that leave within the hour. <b>Constant delay</b> repeats a bus's present delay to every later stop. <b>App</b> is the STELA Bus app. <b>Timetable</b> ignores real time.</p>
-<p>Error is predicted minus actual time, in seconds. Every prediction uses only positions received before it. Actual times are passes of the stop along the route, stopping or not, and departures at a route's first stop. Where a trip has no prediction, the timetable counts, as in apps that read the feed. A source with no answer counts as wrong. A case is left out when a bus may have passed without being seen, because then the actual time is not known. Accurate (Caltrans) is the share of predictions with −60 ln(t + 1.3) ≤ actual − predicted ≤ 60 ln(t + 1.5), t in minutes to the predicted arrival.</p>
-<p><label>Day <select id="day"></select></label> <span class="note" id="cover"></span></p>
+<p>When an app says a bus comes in 6 minutes, how far off is it? We compared four sources with the times buses really passed.</p>
+<p><label>Day <select id="day"></select></label></p>
+<p id="result"></p>
+<p class="note" id="cover"></p>
+<ul>
+<li><span class="key" style="background:var(--new)"></span><b>Our feed</b>: learned times between stops, recent traffic, and time of day</li>
+<li><span class="key" style="background:var(--app)"></span><b>App</b>: the STELA Bus app</li>
+<li><span class="key" style="background:var(--current)"></span><b>Constant delay</b>: the bus keeps the delay it has now</li>
+<li><span class="key" style="background:var(--timetable)"></span><b>Timetable</b>: no realtime data</li>
+</ul>
 
 <h2>Next bus at a stop</h2>
 <div id="slices"></div>
 
-<h2>Median absolute error by how long until the bus came (minutes)</h2>
+<h2>Median error by how long until the bus came</h2>
 <div id="horizon"></div>
-<h2>Same bus, by stops ahead</h2>
-<p class="note">No trip matching in the truth: from each sampled position, when that bus reached the stops after it.</p>
+<h2>Median error by stops ahead</h2>
+<p class="note">Travel times alone: from where a bus is, when does that same bus reach the next stops?</p>
 <div id="rides"></div>
-<h2>By hour of day</h2>
+<h2>Median error by hour of day</h2>
 <div id="hours"></div>
-<h2>By line</h2>
+<h2>Median error by line</h2>
 <div id="lines" class="scroll"></div>
-<h2>Model with one part removed</h2>
+<h2>What each part of the method adds</h2>
+<p class="note">The error when one part is taken out. The full method is the first row.</p>
 <div id="ablations" class="scroll"></div>
 <h2>Stability</h2>
 <p id="jitter"></p>
 
-<h2>Learned segment times</h2>
+<h2>Learned times between stops</h2>
 <p><label>Color by <select id="metric"><option value="kmh">median speed, stops included</option><option value="spread">spread of times (80th minus 20th percentile, per km)</option><option value="ratio">median time over timetable time</option></select></label></p>
 <div id="ramp"></div>
 <div id="map"></div>
-<p class="note">Stretches between consecutive stops with at least 5 recorded runs. Click one for its numbers.</p>
+<p class="note">Only stretches with at least 5 recorded runs. Click one for its numbers.</p>
+
+<h2>How it is measured</h2>
+<ul>
+<li><b>Error</b> is the predicted time minus the real one. A negative bias means predictions are too early.</li>
+<li><b>Real times</b> come from recorded bus positions: when a bus passes the stop, or leaves it at the start of a route.</li>
+<li><b>No peeking:</b> each prediction uses only positions received before it.</li>
+<li><b>No answer counts as wrong.</b> When our feed has no prediction, the timetable counts, because that is what apps show.</li>
+<li><b>Left out:</b> cases where a bus may have passed without being seen, so the real time is unknown.</li>
+<li><b>Accurate (Caltrans)</b> allows more error the farther away the bus is: −60 ln(t + 1.3) ≤ actual − predicted ≤ 60 ln(t + 1.5) seconds, with t the predicted minutes to arrival.</li>
+</ul>
 
 <h2>Limits</h2>
-<p>The recordings cover under two days of service, all on weekdays, so differences between days of the week are not learned. The first two periods were studied while designing the method. The time-of-day factor was added on Dec 23 after looking at the last two. Before it, the mean error capped at 10 min was 130 s on Dec 22 from 14:18 and 132 s on Dec 23, on data the method had not seen. Trips are inferred, because the source has no trip id. The error at the next stops includes the 16 s median gap between position fixes. Buses that never report a position are missing from the actual times.</p>
+<ul>
+<li>Under two days of service, all weekdays. Weekends are not tested yet.</li>
+<li>The first two periods were used to design the method, so they are not an independent test.</li>
+<li>The time-of-day part was added on Dec 23 after looking at the last two periods. Without it, on data the method had not seen, the mean error (each error capped at 10 min) was 130 s on Dec 22 from 14:18 and 132 s on Dec 23.</li>
+<li>The source does not say which trip a bus is on, so we infer it.</li>
+<li>Buses that never report a position are missing.</li>
+</ul>
+<p>Data: Concello de Santiago de Compostela, STELA (CC BY-SA 4.0). <a href="https://github.com/buses-compostela/buses-compostela.github.io">Code and details</a>.</p>
 <div id="tip"></div>
 
 <script>
-const NAMES = {app: 'App', current: 'Constant delay', new: 'New', timetable: 'Timetable'};
+const NAMES = {app: 'App', current: 'Constant delay', new: 'Our feed', timetable: 'Timetable'};
+const PARTS = {'full model': 'Full method', 'without recent runs (live)': 'No runs of the last hour on each stretch', 'without city-wide factor': 'No city-wide traffic', 'without time of day': 'No time of day',
+  'history only (no live, no city)': 'No live traffic at all', 'timetable segment times only': 'Timetable times between stops', 'distance prior instead of timetable': 'Distance instead of timetable where data is scarce',
+  'half blend with constant delay': 'Half constant delay', 'no trips without a bus': 'No predictions before a bus starts its trip'};
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const key = s => `<span class="key" style="background:var(--${s.replace('_feed', '')})"></span>`;
@@ -110,15 +138,18 @@ function lines(el, groups, srcs, xlabel) {
 
 function show(i) {
   const d = data.days[i];
-  $('cover').textContent = `${d.n.toLocaleString('en-US')} cases. ${d.note}`;
+  const a = d.slices[0].stats;
+  $('result').innerHTML = `Half of our feed's predictions were within <b>${sec(a.new.median)}</b> of the real time. For the app it was ${sec(a.app.median)}. ` +
+    `Our feed was over 5 minutes off in <b>${num(a.new.over300)}%</b> of cases, the app in ${num(a.app.over300)}%.`;
+  $('cover').textContent = `${d.n.toLocaleString('en-US')} cases, asked at 50 stops. ${d.note}`;
   $('slices').innerHTML = d.slices.filter(s => s.stats.new).map(s => `<p><b>${s.name}</b></p>${statTable(s.stats)}`).join('');
   lines($('horizon'), d.horizon, ['app', 'current', 'new'], 'Bus came after, minutes');
   lines($('rides'), d.rides, ['current', 'new'], 'Stops ahead');
   lines($('hours'), d.hours, ['app', 'current', 'new'], 'Hour');
-  $('lines').innerHTML = table(['Line', 'Predictions', 'App', 'Constant delay', 'New'], d.lines.filter(l => l.stats.new).map(l => [esc(l.x), l.stats.new.n, ...['app', 'current', 'new'].map(n => sec(l.stats[n]?.median))]));
-  $('ablations').innerHTML = table(['Variant', 'Stops: median error', 'Stops: mean, capped at 10 min', 'Same bus: median error', 'Same bus: mean, capped'],
-    Object.entries(d.ablations).map(([n, v]) => [n, num(v.stops.median) + ' s', num(v.stops.capped) + ' s', num(v.rides.median) + ' s', num(v.rides.capped) + ' s']));
-  $('jitter').textContent = `How much the predicted time of one arrival moves during its last 10 minutes (median range): app ${num(d.jitter.app)} s, constant delay ${num(d.jitter.current)} s, new ${num(d.jitter.new)} s.`;
+  $('lines').innerHTML = table(['Line', 'Predictions', 'App', 'Constant delay', 'Our feed'], d.lines.filter(l => l.stats.new).map(l => [esc(l.x), l.stats.new.n, ...['app', 'current', 'new'].map(n => sec(l.stats[n]?.median))]));
+  $('ablations').innerHTML = table(['Method', 'Next bus: median', 'Next bus: mean, capped at 10 min', 'Same bus: median', 'Same bus: mean, capped at 10 min'],
+    Object.entries(d.ablations).map(([n, v]) => [PARTS[n] || n, num(v.stops.median) + ' s', num(v.stops.capped) + ' s', num(v.rides.median) + ' s', num(v.rides.capped) + ' s']));
+  $('jitter').textContent = `How much the predicted time of one arrival moves during its last 10 minutes (median range): app ${num(d.jitter.app)} s, constant delay ${num(d.jitter.current)} s, our feed ${num(d.jitter.new)} s.`;
 }
 
 const METRICS = {

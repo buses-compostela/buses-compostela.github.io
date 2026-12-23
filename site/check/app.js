@@ -10,8 +10,10 @@ const CTX = {tray: '#8a8a8a', lines: '#c4c4c4'};
 const BINS = [20, 50, 100];
 const BIN_LABELS = ['under 20 m', '20 to 50 m', '50 to 100 m', '100 m and over'];
 const KIND = {jump: ['delay jump', 'delay jumps'], off: ['off route', 'off route'], switch: ['trip change', 'trip changes'],
-  tray: ['other trayecto', 'other trayecto']};
+  tray: ['other variant', 'other variant']};
 const CLS = {suspect: '!', unmatched: '?', good: '✓'};
+const CLS_NAME = {suspect: 'Flagged', unmatched: 'No trip', good: 'OK'};
+const OPEN = [8 * 3600, 9 * 3600];       // time window shown first
 const STATUS = ['', 'running', 'relaxed', 'layover', 'fallback'];
 const TRACK_LAYERS = ['tr-good', 'tr-unmatched', 'tr-suspect', 'sel-line'];
 
@@ -106,8 +108,8 @@ async function selectLine(code, opt = {}) {
   doc.fixes.t.forEach((_, i) => { const k = doc.fixes.track[i]; if (k >= 0) S.byTrack[k].push(i); });
   doc.trayectos.forEach(t => { t.cum = cumul(t.api); });
   $('line').value = code;
-  $('tray').innerHTML = '<option value="-1">All trayectos</option>' + doc.trayectos.map((t, i) =>
-    `<option value="${i}">${t.code}: ${esc(t.desc)}${t.fix ? (t.fix.status === 'applied' ? ' (corrected)' : ' (correction stale)') : ''}</option>`).join('');
+  $('tray').innerHTML = '<option value="-1">All variants</option>' + doc.trayectos.map((t, i) =>
+    `<option value="${i}">${t.code}: ${esc(t.desc)}${t.fix ? (t.fix.status === 'applied' ? ' (corrected)' : ' (correction out of date)') : ''}</option>`).join('');
   let ti = opt.tray != null ? doc.trayectos.findIndex(t => t.code === opt.tray) : -1;
   if (opt.focus && ti < 0) {   // a stretch without a trayecto: take the trayecto of the listed stretch it matches
     const f = S.idx.focus.find(f => f.line === code && Math.abs(f.a - opt.focus.a) < 5 && Math.abs(f.b - opt.focus.b) < 5 && f.route === (opt.focus.route || 'api'));
@@ -194,9 +196,9 @@ function refresh() {
   vis('ctx-tray', S.show.other && !lineView); vis('ctx-lines', S.show.lines && !!S.others);
   map.setFilter('ctx-tray', ['all', ...win, ['!=', ['get', 'tr'], S.tray]]);
   map.setFilter('ctx-lines', ['all', ...win, ['!=', ['get', 'line'], D.line]]);
-  $('distto').disabled = lineView;
+  $('distto').hidden = lineView;
   document.querySelector('[data-show="other"]').disabled = lineView;
-  $('fixlabel').textContent = lineView ? 'Routes by trayecto (corrected where applied)' : 'Corrected route';
+  $('fixlabel').textContent = lineView ? 'Routes in our feed' : 'Corrected route';
   vis('km', S.show.km && !lineView); vis('km-label', S.show.km && !lineView);
   ['tr-good', 'tr-unmatched', 'tr-suspect', 'sel-case', 'sel-line'].forEach(id => vis(id, S.show.tracks));
   map.setFilter('pos', ['all', ...win, trF]);
@@ -238,14 +240,14 @@ function refresh() {
 function focusList() {
   const I = S.idx, R = I.rules, D = S.doc;
   const items = I.focus.map((f, j) => [f, j]).filter(([f]) => f.line === D.line);
-  $('focus').innerHTML = `<p class="note">${items.length ? 'Stretches to check on this line' : 'No stretches to check on this line'}: corrections, known problems, ` +
-    `and stretches of at least ${R.gap_m} m with no position of the trayecto within ${R.near_m} m where ${R.gap_n} or more were expected. ` +
-    'Expected counts assume positions spread evenly along the route.</p>' + items.map(([f, j]) => {
+  const count = (n, e) => `${fmt(n)} of about ${fmt(e)}`;
+  if (S.focus) $('focus').open = true;
+  $('focus').innerHTML = `<summary>Stretches to check (${items.length})</summary>` + (items.length ? `<p class="note">Where we corrected the route, or where almost no bus was seen. ` +
+    `Each shows how many positions were within ${R.near_m} m, out of those expected for its length over the whole day.</p>` : '<p class="note">None on this line.</p>') + items.map(([f, j]) => {
     const on = S.focus && S.tray >= 0 && D.trayectos[S.tray].code === f.tray && S.focus.a === f.a && S.focus.b === f.b && (S.focus.route || 'api') === f.route;
-    const near = [f.near_api != null && `the API stretch ${fmt(f.near_api)} (about ${fmt(f.exp_api)} expected)`,
-      f.near_fix != null && `the corrected stretch ${fmt(f.near_fix)} (about ${fmt(f.exp_fix)} expected)`].filter(Boolean).join(', ');
-    return `<button type="button" data-f="${j}" class="${on ? 'on' : ''}">${trayName(f.tray)}<br>${km(f.a)} to ${km(f.b)}${f.route === 'fix' ? ' of the corrected route' : ''}: ${esc(f.label)}` +
-      `<br><span class="note">Positions within ${R.near_m} m of ${near}.</span></button>`;
+    const what = f.label.startsWith('corrected') ? (f.label.includes('applied') ? 'corrected' : 'correction out of date') : f.label.startsWith('no positions') ? 'few or no buses seen' : f.label;
+    const near = [f.near_api != null && `API route: ${count(f.near_api, f.exp_api)}`, f.near_fix != null && `corrected route: ${count(f.near_fix, f.exp_fix)}`].filter(Boolean).join('<br>');
+    return `<button type="button" data-f="${j}" class="${on ? 'on' : ''}"><b>${km(f.a)} to ${km(f.b)}</b>, ${esc(what)}<br><span class="note">${trayName(f.tray)}<br>${near}</span></button>`;
   }).join('');
 }
 
@@ -258,10 +260,10 @@ function trayLegend() {
   const sw = c => `<svg width="26" height="12" viewBox="0 0 26 12"><line x1="1" x2="25" y1="6" y2="6" stroke="#fff" stroke-width="5" stroke-linecap="round"/>` +
     `<line x1="1" x2="25" y1="6" y2="6" stroke="${c}" stroke-width="2.5" stroke-linecap="round"/><circle cx="13" cy="6" r="3.5" fill="${c}" stroke="#fff" stroke-width="0.75"/></svg>`;
   const order = D.trayectos.map((t, i) => i).sort((a, b) => S.count[b] - S.count[a] || a - b);
-  $('traylegend').innerHTML = '<p class="note">Positions and routes by reported trayecto. Click a trayecto to show it alone.</p>' + order.map(i => {
+  $('traylegend').innerHTML = '<p class="note">Click a variant to see it alone, or View to open it. Numbers are positions over the whole day.</p>' + order.map(i => {
     const t = D.trayectos[i];
     return `<div class="tl ${S.iso >= 0 && S.iso !== i ? 'dim' : ''}"><button type="button" class="iso ${S.iso === i ? 'on' : ''}" data-i="${i}">${sw(S.color[i])}` +
-      `<span><b>${t.code}</b> ${esc(t.desc)}${t.fix ? (t.fix.status === 'applied' ? ', corrected' : ', correction stale') : ''}</span>` +
+      `<span><b>${t.code}</b> ${esc(t.desc)}${t.fix ? (t.fix.status === 'applied' ? ', corrected' : ', correction out of date') : ''}</span>` +
       `<span class="n num">${fmt(S.count[i])}</span></button><button type="button" class="view" data-i="${i}">View</button></div>`;
   }).join('');
 }
@@ -274,25 +276,21 @@ async function loadOthers() {
 }
 
 function traySummary() {
-  const D = S.doc, F = D.fixes, out = [];
+  const D = S.doc, F = D.fixes;
   const ft = fTray(), sel = F.t.map((_, i) => i).filter(i => F.t[i] >= S.from && F.t[i] <= S.to && (ft < 0 || F.tray[i] === ft));
-  const stat = key => {
+  const fixes = routesShown().filter(t => t.fix && t.fix.status === 'applied');
+  const row = (name, key) => {
     const ds = sel.map(i => key === 'dc' && F.dc[i] < 0 ? F.da[i] : F[key][i]).filter(v => v >= 0).sort((a, b) => a - b);
-    if (!ds.length) return 'no positions';
-    return `median ${ds[ds.length >> 1]} m, ${pct(ds.filter(v => v > 30).length / ds.length)} over 30 m, <b>${pct(ds.filter(v => v > 100).length / ds.length)} over 100 m</b>`;
+    const over = m => pct(ds.filter(v => v > m).length / ds.length);
+    return `<tr><td>${name}</td>${ds.length ? `<td class="r">${ds[ds.length >> 1]} m</td><td class="r">${over(30)}</td><td class="r">${over(100)}</td>` : '<td colspan="3" class="r">no positions</td>'}</tr>`;
   };
-  out.push(`${fmt(sel.length)} positions ${S.tray >= 0 ? 'reported on this trayecto' : ft >= 0 ? `reported on ${trayName(S.doc.trayectos[ft].code)}` : 'on this line'} in the window. Distance to the API route: ${stat('da')}.`);
-  const fixes = routesShown().filter(t => t.fix);
-  if (fixes.length) out.push(`Distance to the corrected route${S.tray < 0 ? ' (API route where there is no correction)' : ''}: ${stat('dc')}.`);
-  for (const t of fixes) {
-    const ch = t.fix.changed.map(([a, b]) => `${km(a)} to ${km(b)}`).join(', ');
-    out.push(t.fix.status === 'applied' ? `Correction of ${trayName(t.code)} applied in the build${ch ? `, changed ${ch} of the API route` : ''}. ${esc(t.fix.note || '')}`
-      : `Correction of ${trayName(t.code)} is stale: the API route changed after it was made, so the build ignores it.`);
-  }
-  $('traysum').innerHTML = out.map(s => `<p>${s}</p>`).join('');
+  $('traysum').innerHTML = `<h2>Do buses follow the route?</h2><p class="note">Distance from ${fmt(sel.length)} positions to the route</p>` +
+    `<table><thead><tr><th>Route</th><th class="r">Median</th><th class="r">Over 30 m</th><th class="r">Over 100 m</th></tr></thead><tbody>` +
+    row('From the API', 'da') + (fixes.length ? row('With our corrections', 'dc') : '') + '</tbody></table>' +
+    fixes.map(t => `<p class="note">${S.tray < 0 ? `Variant ${t.code}, corrected` : 'Corrected'} where buses use another road: ${t.fix.changed.map(([a, b]) => `${km(a)} to ${km(b)}`).join(', ')}.</p>`).join('');
 }
 
-const badge = cls => `<span class="badge ${cls}"><i aria-hidden="true">${CLS[cls]}</i>${cls}</span>`;
+const badge = cls => `<span class="badge ${cls}"><i aria-hidden="true">${CLS[cls]}</i>${CLS_NAME[cls]}</span>`;
 function evCounts(ev) {
   const c = {}; ev.forEach(e => { c[e[0]] = (c[e[0]] || 0) + 1; });
   return Object.keys(KIND).filter(k => c[k]).map(k => plural(c[k], KIND[k])).join(', ');
@@ -305,7 +303,7 @@ function trackList() {
   $('clsfilter').innerHTML = Object.keys(CLS).map(c => `<label><input type="checkbox" data-cls="${c}" ${S.classes[c] ? 'checked' : ''}> ${badge(c)} <span class="num">${n[c]}</span></label>`).join('');
   $('tracks').tBodies[0].innerHTML = rows.map(x => `<tr data-k="${x.k}" class="${x.k === S.track ? 'sel' : ''}"><td>${badge(x.cls)}</td>
     <td>${S.doc.tracks[x.k].id}</td><td class="num">${hm(x.t0)} to ${hm(x.t1)}</td><td class="r">${fmt(x.onTray.length)}</td><td>${evCounts(x.ev) || (x.cls === 'unmatched' ? 'no trip' : '')}</td></tr>`).join('')
-    || '<tr><td colspan="5" class="note">No tracks in this window.</td></tr>';
+    || '<tr><td colspan="5" class="note">No buses in this time window.</td></tr>';
 }
 
 // ---------- selected track panel ----------
@@ -316,12 +314,12 @@ function panel() {
   const D = S.doc, F = D.fixes;
   const trips = new Set(x.idx.map(i => F.trip[i]).filter(p => p >= 0));
   $('pbadge').innerHTML = badge(x.cls);
-  $('ptitle').textContent = `Track ${D.tracks[x.k].id}`;
+  $('ptitle').textContent = `Bus ${D.tracks[x.k].id}`;
   $('psub').textContent = `${hm(x.t0)} to ${hm(x.t1)}, ${fmt(x.idx.length)} positions, ${fmt(x.matched)} with a trip, ${plural(trips.size, ['trip', 'trips'])}`;
   drawChart(x);
   $('evlist').innerHTML = x.ev.length ? `<table><thead><tr><th>Time</th><th>Event</th><th>Detail</th></tr></thead><tbody>${
     x.ev.map((e, j) => `<tr data-i="${e[1]}"><td class="num">${hms(F.t[e[1]])}</td><td>${KIND[e[0]][0]}</td><td>${evText(e)}</td></tr>`).join('')}</tbody></table>`
-    : `<p class="note">${x.cls === 'unmatched' ? 'No position of this track got a trip in the window.' : 'No suspect events of the selected kinds in the window.'}</p>`;
+    : `<p class="note">${x.cls === 'unmatched' ? 'The feed gave this bus no trip in this time window.' : 'Nothing flagged in this time window.'}</p>`;
 }
 
 const tripName = p => { const T = S.doc.trips[p]; return `${hm(T.dep)} ${S.doc.trayectos[T.tray] ? S.doc.trayectos[T.tray].code : T.id.split('_')[1]}`; };
@@ -354,7 +352,7 @@ function drawChart(x) {
   const rowH = 14, laneTop = top + Hd + 34, H = laneTop + rows.length * rowH + 6;
   const tstep = [300, 600, 900, 1800, 3600, 7200].find(s => (t1 - t0) / s <= 6) || 7200;
   const svg = [`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Delay and published trip over time">`];
-  svg.push(`<text x="${L}" y="${top - 6}" fill="${COL.ink2}" font-size="12">Delay of the published trip (min)</text>`);
+  svg.push(`<text x="${L}" y="${top - 6}" fill="${COL.ink2}" font-size="12">Delay on its trip (min)</text>`);
   for (const v of ys) svg.push(`<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v === 0 ? COL.axis : COL.grid}"/>`,
     `<text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" fill="${COL.ink2}" font-size="11">${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}</text>`);
   for (let t = Math.ceil(t0 / tstep) * tstep; t <= t1; t += tstep) svg.push(`<line x1="${X(t)}" x2="${X(t)}" y1="${top + Hd}" y2="${top + Hd + 4}" stroke="${COL.axis}"/>`,
@@ -364,7 +362,7 @@ function drawChart(x) {
     d += `${cont ? 'L' : 'M'}${X(F.t[i]).toFixed(1)},${Y(F.delay[i] / 60).toFixed(1)}`; });
   svg.push(`<path d="${d}" fill="none" stroke="${COL.series}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
   for (const e of x.ev) { const i = e[1]; svg.push(`<circle cx="${X(F.t[i])}" cy="${F.trip[i] >= 0 ? Y(F.delay[i] / 60) : Y(0)}" r="4.5" fill="#fff" stroke="${COL.suspect}" stroke-width="2"/>`); }
-  svg.push(`<text x="${L}" y="${laneTop - 8}" fill="${COL.ink2}" font-size="12">Published trip (scheduled departure, trayecto)</text>`);
+  svg.push(`<text x="${L}" y="${laneTop - 8}" fill="${COL.ink2}" font-size="12">Trip the feed gave (departure, variant)</text>`);
   rows.forEach((p, r) => {
     const y = laneTop + r * rowH;
     svg.push(`<text x="${L - 6}" y="${y + 10}" text-anchor="end" fill="${COL.ink}" font-size="11">${tripName(p)}</text>`,
@@ -414,13 +412,13 @@ function focusFix(i) {
 // ---------- popups ----------
 function fixHTML(i) {
   const D = S.doc, F = D.fixes, t = D.trayectos[F.tray[i]], k = F.track[i];
-  const rows = [['Reported trayecto', t ? `${t.code}: ${esc(t.desc)}` : 'unknown'], ['Speed', `${F.spd[i]} km/h, heading ${F.hdg[i]}°`]];
+  const rows = [['Route variant', t ? `${t.code}: ${esc(t.desc)}` : 'unknown'], ['Speed', `${F.spd[i]} km/h, heading ${F.hdg[i]}°`]];
   if (F.da[i] >= 0) rows.push(['API route', `${fmt(F.da[i])} m away, nearest point at ${km(F.m[i])}`]);
   if (F.dc[i] >= 0) rows.push(['Corrected route', `${fmt(F.dc[i])} m away`]);
   if (F.trip[i] >= 0) { const T = D.trips[F.trip[i]]; rows.push(['Published trip', `${tripName(F.trip[i])} to ${esc(T.head)} (${hm(T.dep)} to ${hm(T.arr)})`],
     ['Delay', `${mmss(F.delay[i])} (${STATUS[F.st[i]]})`]); }
   else rows.push(['Published trip', 'none']);
-  return `<strong class="num">${hms(F.t[i])}</strong> ${k >= 0 ? `<a data-k="${k}">track ${D.tracks[k].id}</a>` : ''}<dl>${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
+  return `<strong class="num">${hms(F.t[i])}</strong> ${k >= 0 ? `<a data-k="${k}">bus ${D.tracks[k].id}</a>` : ''}<dl>${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
 }
 function fixPopup(i, lngLat, head = '') {
   popup.setLngLat(lngLat).setHTML(head + fixHTML(i)).addTo(map);
@@ -443,12 +441,12 @@ function onMapClick(e) {
   f = q(TRACK_LAYERS);
   if (f.length) return selectTrack(f[0].properties.k);
   f = q(['ctx-tray']);
-  if (f.length) return fixPopup(near(f).properties.i, e.lngLat, '<p class="note">Position of another trayecto of this line</p>');
+  if (f.length) return fixPopup(near(f).properties.i, e.lngLat, '<p class="note">Position on another variant of this line</p>');
   f = q(['ctx-lines']);
   if (f.length) {
     const p = near(f).properties, d = S.docs[p.line], F = d.fixes, t = d.trayectos[F.tray[p.i]];
     return popup.setLngLat(e.lngLat).setHTML(`<p class="note">Position of another line</p><strong class="num">${hms(F.t[p.i])}</strong>` +
-      `<dl><dt>Line</dt><dd>${d.panel}: ${esc(d.name)}</dd><dt>Trayecto</dt><dd>${t ? `${t.code}: ${esc(t.desc)}` : 'unknown'}</dd>` +
+      `<dl><dt>Line</dt><dd>${d.panel}: ${esc(d.name)}</dd><dt>Route variant</dt><dd>${t ? `${t.code}: ${esc(t.desc)}` : 'unknown'}</dd>` +
       `${F.da[p.i] >= 0 ? `<dt>Its API route</dt><dd>${fmt(F.da[p.i])} m away</dd>` : ''}</dl>`).addTo(map);
   }
 }
@@ -461,39 +459,35 @@ function legend() {
   const cased = (c, w, cw) => sw(`<line x1="3" x2="27" y1="7" y2="7" stroke="#fff" stroke-width="${cw}" stroke-linecap="round"/><line x1="3" x2="27" y1="7" y2="7" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`);
   const dot = (c, r = 4) => sw(`<circle cx="15" cy="7" r="${r}" fill="${c}" stroke="#fff" stroke-width="0.75"/>`);
   const items = [['h', 'Routes'], [ln(COL.api, 7, 'stroke-opacity="0.45"'), 'API route'],
-    ...(lineView ? [[cased(CAT[0], 2.5, 5), 'Route the build uses, in the color of its trayecto (list above)']]
-      : [[cased(COL.fix, 2.5, 4.5), 'Corrected route'], [ln(COL.fixCase, 2.5, 'stroke-dasharray="4.5 4.5" stroke-linecap="butt"'), 'Corrected route, stale (the build ignores it)'],
+    ...(lineView ? [[cased(CAT[0], 2.5, 5), 'Route in our feed, one color per variant']]
+      : [[cased(COL.fix, 2.5, 4.5), 'Corrected route'], [ln(COL.fixCase, 2.5, 'stroke-dasharray="4.5 4.5" stroke-linecap="butt"'), 'Corrected route, out of date and not used'],
          [cased(COL.fix, 5.5, 8), 'New stretch of the corrected route']]),
-    [ln(COL.ink, 2, 'stroke-dasharray="4 4" stroke-linecap="butt"'), 'API stretch a correction replaces'],
+    [ln(COL.ink, 2, 'stroke-dasharray="4 4" stroke-linecap="butt"'), 'Part of the API route we replaced'],
     [ln(COL.focus, 12, 'stroke-opacity="0.5"'), 'Stretch to check'],
     [sw(`<circle cx="15" cy="7" r="3.5" fill="#fff" stroke="${COL.ink}" stroke-width="1.5"/>`), 'Stop'],
-    ...(lineView ? [['h', 'Positions, colored by reported trayecto (list above)']]
-      : [['h', 'Positions of this trayecto, by distance to its route'], ...COL.ramp.map((c, j) => [dot(c, j === 3 ? 5 : 4), BIN_LABELS[j]]),
-         [dot(COL.none), 'no route for the reported trayecto']]),
-    ...(S.show.other && !lineView ? [[dot(CTX.tray, 2.5), 'positions of other trayectos of this line']] : []),
+    ...(lineView ? [['h', 'Positions, one color per variant']]
+      : [['h', 'Positions, by distance to the route'], ...COL.ramp.map((c, j) => [dot(c, j === 3 ? 5 : 4), BIN_LABELS[j]]),
+         [dot(COL.none), 'no route known']]),
+    ...(S.show.other && !lineView ? [[dot(CTX.tray, 2.5), 'positions on other variants of this line']] : []),
     ...(S.show.lines ? [[dot(CTX.lines, 2.5), 'positions of other lines']] : []),
-    ['h', 'Tracks (the tracker’s buses), in the time window'],
-    [ln(COL.suspect, 2.5), 'suspect'], [ln(COL.ink, 2, 'stroke-dasharray="4 4" stroke-linecap="butt"'), 'unmatched'],
-    [ln(COL.ink, 1.5, 'stroke-opacity="0.45"'), 'good'],
-    [sw(`<circle cx="15" cy="7" r="5.5" fill="none" stroke="${COL.suspect}" stroke-width="2.5"/>`), 'suspect event (selected track)']];
+    ['h', 'Path of each bus'],
+    [ln(COL.suspect, 2.5), 'flagged'], [ln(COL.ink, 2, 'stroke-dasharray="4 4" stroke-linecap="butt"'), 'no trip'],
+    [ln(COL.ink, 1.5, 'stroke-opacity="0.45"'), 'OK'],
+    [sw(`<circle cx="15" cy="7" r="5.5" fill="none" stroke="${COL.suspect}" stroke-width="2.5"/>`), 'flagged moment of the selected bus']];
   $('legend').innerHTML = items.map(([a, b]) => a === 'h' ? `<div class="h">${b}</div>` : `<span>${a}</span><span>${b}</span>`).join('');
 }
 
 function setupControls() {
   const I = S.idx, R = I.rules;
-  $('period').textContent = `Bus positions recorded on ${I.date} from ${hm(I.t0)} to ${hm(I.t1)} (Madrid time), ${fmt(I.fixes)} positions, replayed through the realtime tracker. ` +
-    'Each position carries the trip the realtime feed published for it. A track is the tracker’s guess at one bus.';
-  $('k-jump').textContent = `Delay jump over ${R.jump_s / 60} min`;
-  $('k-off').textContent = `Position over ${R.off_m} m from its trip’s route`;
-  $('k-switch').textContent = 'Trip change mid-route';
-  $('k-tray').textContent = 'Also: trip on another trayecto than the bus reports';
-  $('rule').textContent = `A track is suspect when, in the time window, the delay of its published trip jumps by more than ${R.jump_s / 60} min between consecutive positions, ` +
-    `a position with a trip lies more than ${R.off_m} m from that trip’s route, or its trip changes more than ${R.end_m} m from the end of the old trip or the start of the new one. ` +
-    'Unmatched: no position in the window got a trip. Good: neither.';
-  $('about').textContent = `Unofficial check page for the STELA GTFS feeds. Recording ${I.recording}, data generated ${I.generated.replace('T', ' ')} by src/check_data.py.`;
+  $('period').textContent = `${fmt(I.fixes)} bus positions from ${new Date(`${I.date}T12:00`).toLocaleDateString('en-US', {month: 'long', day: 'numeric', year: 'numeric'})}, replayed through the current version of our realtime feed.`;
+  $('k-jump').textContent = `Delay jump: over ${R.jump_s / 60} min between two positions`;
+  $('k-off').textContent = `Off route: over ${R.off_m} m from the route of its trip`;
+  $('k-switch').textContent = `Trip change: mid-route, over ${R.end_m} m from the start or end of the trip`;
+  $('k-tray').textContent = 'Other variant: the trip is on another variant than the bus reports';
+  $('about').textContent = `Unofficial. Recording ${I.recording}, page data made ${I.generated.slice(0, 10)}.`;
   $('line').innerHTML = I.lines.map(l => `<option value="${l.code}">${l.panel}: ${esc(l.name)}</option>`).join('');
   for (const id of ['from', 'to']) { $(id).min = I.t0 - I.t0 % 60; $(id).max = I.t1 + 60 - I.t1 % 60; }
-  S.from = +$('from').min; S.to = +$('to').max;
+  [S.from, S.to] = OPEN[0] >= I.t0 && OPEN[1] <= I.t1 ? OPEN : [+$('from').min, +$('to').max];
   $('focus').addEventListener('click', e => {
     const b = e.target.closest('button'), f = b && S.idx.focus[+b.dataset.f];
     if (f) selectLine(f.line, {tray: f.tray, focus: {a: f.a, b: f.b, route: f.route}});
@@ -526,7 +520,7 @@ function setupControls() {
     return `<tr data-line="${l.code}"><td>${l.panel}</td><td class="r">${fmt(l.fixes)}</td><td class="r">${n ? pct(o / n) : ''}</td>` +
       `<td class="r">${I.focus.filter(f => f.line === l.code).length || ''}</td>` +
       `<td class="r">${l.classes.suspect}</td><td class="r">${l.classes.unmatched}</td><td class="r">${l.classes.good}</td></tr>`;
-  }).join('') + '<tr><td colspan="7" class="note">Whole recording; tracks classed with the three default suspect criteria.</td></tr>';
+  }).join('') + '<tr><td colspan="7" class="note">Whole day, with the default flags. Over a whole day most buses get at least one.</td></tr>';
   $('overview').addEventListener('click', e => { const r = e.target.closest('tr[data-line]'); if (r) selectLine(r.dataset.line); });
 }
 

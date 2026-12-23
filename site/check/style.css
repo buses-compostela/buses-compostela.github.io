@@ -56,8 +56,11 @@ th.r, td.r { text-align: right; }
 #tracks tbody tr.sel { background: #e3eefc; }
 #clsfilter { margin-bottom: 6px; gap: 12px; }
 #clsfilter label { flex-direction: row; align-items: center; gap: 4px; }
-#overview { margin-top: 14px; }
-#overview summary { cursor: pointer; font-weight: 600; }
+#side details { border-top: 1px solid var(--border); padding: 8px 0; }
+#side details > label, #distto label { display: block; margin: 3px 0; }
+#side summary { cursor: pointer; font-weight: 600; }
+#side section { margin: 14px 0; }
+#side a { color: #1b64be; }
 
 .badge { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .badge i { font-style: normal; display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; font-size: 11px; font-weight: 700; color: #fff; }

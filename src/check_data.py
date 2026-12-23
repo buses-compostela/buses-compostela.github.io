@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Data for the route and tracking check page (site/check/, not linked from the site).
+"""Data for the route and tracking check page (site/check/).
 
 Replays a recording of vehicle fixes through the tracker as rt_live.py does, with the route shapes and corrections the build uses,
 and writes index.json plus one <line>.json per line: API and corrected routes, stops, every fix with its distance to the routes
@@ -164,7 +164,8 @@ def main():
     a = ap.parse_args()
     t_start = time.time()
     rows = load(a.rec)
-    day0 = datetime.fromisoformat(rows[0]['pos_time'][:10]).replace(tzinfo=R.TZ).timestamp()
+    day0 = datetime.fromisoformat(rows[0]['poll'][:10]).replace(tzinfo=R.TZ).timestamp()
+    rows = [r for r in rows if r['t'] >= day0]       # the first poll can still list a position from before midnight
     day = datetime.fromtimestamp(day0, R.TZ)
     sod = lambda t: int(round(t - day0))
     fix = replay(rows)
