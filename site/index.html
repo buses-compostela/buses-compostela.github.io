@@ -3,17 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Unofficial GTFS and GTFS-Realtime feeds for the urban buses of Santiago de Compostela (STELA).">
+<link rel="icon" href="data:,">
 <title>STELA GTFS (unofficial)</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:42rem;margin:2rem auto;padding:0 1rem}code{background:#f2f2f2;padding:.1em .3em}</style>
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+h1 { line-height: 1.2; }
+h2 { font-size: 1.2rem; margin: 2rem 0 .5rem; }
+li { margin: .25rem 0; }
+iframe { display: block; width: 100%; height: 30rem; max-height: 80vh; box-sizing: border-box; border: 1px solid #8886; border-radius: 6px; }
+</style>
 </head>
 <body>
 <h1>Santiago Urban Buses (STELA) GTFS (unofficial)</h1>
 <p>GTFS and GTFS-Realtime for the urban buses of Santiago de Compostela, built from the data behind the STELA Bus app.</p>
 <ul>
-<li><a href="gtfs.zip">GTFS</a></li>
-<li><a href="https://manueldeprada.com/stela-gtfs-rt/vehicle-positions.pb">Vehicle positions</a></li>
-<li><a href="https://manueldeprada.com/stela-gtfs-rt/trip-updates.pb">Trip updates</a></li>
+<li><a href="gtfs.zip">GTFS</a>: timetables, stops, routes, and fares</li>
+<li><a href="https://manueldeprada.com/stela-gtfs-rt/vehicle-positions.pb">Vehicle positions</a>: where each bus is now</li>
+<li><a href="https://manueldeprada.com/stela-gtfs-rt/trip-updates.pb">Trip updates</a>: predicted times at the stops ahead</li>
 </ul>
+
+<h2>Now in Transitous</h2>
+<p>Since December 23, 2026, these buses are in <a href="https://transitous.org/">Transitous</a>, a free, community-run routing service for public transport. It plans trips with them and shows realtime departures, for example at <a href="https://api.transitous.org/?stopId=es-Autob%C3%BAs-urbano-de-Santiago-de-Compostela_000409">Praza de Galicia</a>.</p>
+<p>Apps built on Transitous get them too. One is <a href="https://publit.eu">Publit</a>, free and open source, for <a href="https://apps.apple.com/app/id6824481988">iPhone and Apple Watch</a> and <a href="https://github.com/elija-7580/Publit/releases/tag/native-latest">Android (beta)</a>. <a href="https://transitous.org/">More apps</a>.</p>
+
+<h2>Live map</h2>
+<p>The realtime feeds in <a href="https://viz.rt.gtfs.zone/#scheduled=https%3A%2F%2Fbuses-compostela.github.io%2Fgtfs.zip&amp;rt_vp=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Fvehicle-positions.pb&amp;rt_tu=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Ftrip-updates.pb&amp;cors=s%2Cr">viz.rt.gtfs.zone</a>, an open source GTFS-Realtime viewer.</p>
+<iframe src="https://viz.rt.gtfs.zone/#scheduled=https%3A%2F%2Fbuses-compostela.github.io%2Fgtfs.zip&amp;rt_vp=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Fvehicle-positions.pb&amp;rt_tu=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Ftrip-updates.pb&amp;cors=s%2Cr" title="Live map of Santiago's urban buses" loading="lazy" allow="fullscreen"></iframe>
+
+<h2>Licence</h2>
 <p>Data: CC BY-SA 4.0 (<a href="docs/PPT_CON2025000075_castellano.pdf">specification, clause 5.2.1.5</a>). Credit: Concello de Santiago de Compostela, STELA. Code and details: <a href="https://github.com/buses-compostela/buses-compostela.github.io">GitHub</a>.</p>
 </body>
 </html>

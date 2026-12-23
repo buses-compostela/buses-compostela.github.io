@@ -10,6 +10,8 @@ GTFS and GTFS-Realtime for the urban buses of Santiago de Compostela (STELA), bu
 
 Both realtime feeds also exist as `.json`, and `/health` reports status. Buses report every 24 s (median), so vehicle positions are estimates of where each bus is now along its route. `vehicle-positions-raw.pb` has the last reported positions.
 
+**In Transitous since 2026-12-23.** [Transitous](https://transitous.org/), a community-run routing service, imports the GTFS nightly and uses the trip updates (not the vehicle positions). Apps built on it, such as [Publit](https://publit.eu), can show these buses with realtime departures.
+
 ## Licence
 
 - **Data:** CC BY-SA 4.0. Clause 5.2.1.5 of the technical specification of contract CON2025000075 (page 27 of [the PDF](https://buses-compostela.github.io/docs/PPT_CON2025000075_castellano.pdf), machine-translated copy; [original on the tender platform](https://contrataciondelestado.es/wps/poc?uri=deeplink:detalle_licitacion&idEvl=Qok7U4Fd%2BQaFQ%2FlhRK79lA%3D%3D)) requires the service data and its API to be published under that licence. Credit: Concello de Santiago de Compostela, STELA.
