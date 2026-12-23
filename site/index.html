@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Unofficial GTFS and GTFS-Realtime feeds for the urban buses of Santiago de Compostela (STELA).">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://buses-compostela.github.io/">
+<meta property="og:title" content="Santiago de Compostela bus feeds">
+<meta property="og:description" content="Unofficial GTFS and GTFS-Realtime for STELA, the urban buses of Santiago de Compostela. Now in Transitous.">
+<meta property="og:image" content="https://buses-compostela.github.io/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Map of Santiago's bus lines in their colors, with a dot for each bus">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:,">
 <title>Santiago de Compostela bus feeds</title>
 <style>
@@ -27,6 +36,12 @@ iframe { display: block; width: 100%; height: 30rem; max-height: 80vh; box-sizin
 <li><a href="https://manueldeprada.com/stela-gtfs-rt/trip-updates.pb">Trip updates</a>: predicted times at the stops ahead</li>
 </ul>
 
+<h2>How good is it?</h2>
+<ul>
+<li><a href="bench/">Prediction benchmark</a>: our predicted times and the STELA Bus app's, against when buses really came</li>
+<li><a href="check/">Route and tracking check</a>: a day of bus positions on the map, line by line</li>
+</ul>
+
 <h2>Now in Transitous</h2>
 <p>Since December 23, 2026, these buses are in <a href="https://transitous.org/">Transitous</a>, a free, community-run routing service for public transport. It plans trips with them and shows realtime departures, for example at <a href="https://api.transitous.org/?stopId=es-Autob%C3%BAs-urbano-de-Santiago-de-Compostela_000409">Praza de Galicia</a>.</p>
 <div class="departures"><iframe src="https://api.transitous.org/?stopId=es-Autob%C3%BAs-urbano-de-Santiago-de-Compostela_000409" title="Live departures at Praza de Galicia in Transitous" loading="lazy"></iframe></div>
@@ -35,12 +50,6 @@ iframe { display: block; width: 100%; height: 30rem; max-height: 80vh; box-sizin
 <h2>Live map</h2>
 <p>The realtime feeds in <a href="https://viz.rt.gtfs.zone/#scheduled=https%3A%2F%2Fbuses-compostela.github.io%2Fgtfs.zip&amp;rt_vp=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Fvehicle-positions.pb&amp;rt_tu=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Ftrip-updates.pb&amp;cors=s%2Cr">viz.rt.gtfs.zone</a>, an open source GTFS-Realtime viewer.</p>
 <iframe src="https://viz.rt.gtfs.zone/#scheduled=https%3A%2F%2Fbuses-compostela.github.io%2Fgtfs.zip&amp;rt_vp=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Fvehicle-positions.pb&amp;rt_tu=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Ftrip-updates.pb&amp;cors=s%2Cr" title="Live map of Santiago's urban buses" loading="lazy" allow="fullscreen"></iframe>
-
-<h2>How good is it?</h2>
-<ul>
-<li><a href="bench/">Prediction benchmark</a>: our predicted times and the STELA Bus app's, against when buses really came</li>
-<li><a href="check/">Route and tracking check</a>: a day of bus positions on the map, line by line</li>
-</ul>
 
 <h2>License</h2>
 <p>Data: CC BY-SA 4.0 (<a href="docs/PPT_CON2025000075_castellano.pdf">specification, clause 5.2.1.5</a>). Credit: Concello de Santiago de Compostela, STELA. Code and details: <a href="https://github.com/buses-compostela/buses-compostela.github.io">GitHub</a>.</p>
