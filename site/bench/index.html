@@ -188,7 +188,7 @@ function map() {
   });
 }
 
-fetch('data.json').then(r => r.json()).then(j => {
+fetch('data.json', {cache: 'no-cache'}).then(r => r.json()).then(j => {
   data = j;
   $('day').innerHTML = j.days.map((d, i) => `<option value="${i}">${esc(d.label)}</option>`).join('');
   $('day').value = j.days.length - 1; $('day').onchange = () => show(+$('day').value);

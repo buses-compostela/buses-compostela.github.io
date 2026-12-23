@@ -98,7 +98,7 @@ function setupLayers() {
 
 // ---------- data ----------
 async function getDoc(code) {
-  if (!S.docs[code]) S.docs[code] = await (await fetch(`data/${code}.json`)).json();
+  if (!S.docs[code]) S.docs[code] = await (await fetch(`data/${code}.json`, {cache: 'no-cache'})).json();
   return S.docs[code];
 }
 
@@ -535,7 +535,7 @@ function writeHash() {
   history.replaceState(null, '', `#${p}`);
 }
 
-Promise.all([fetch('data/index.json').then(r => r.json()), new Promise(r => map.on('load', r))]).then(async ([idx]) => {
+Promise.all([fetch('data/index.json', {cache: 'no-cache'}).then(r => r.json()), new Promise(r => map.on('load', r))]).then(async ([idx]) => {
   S.idx = idx; setupLayers(); setupControls();
   const h = new URLSearchParams(location.hash.slice(1)), kmr = (h.get('km') || '').split('-').map(Number);
   for (const k of ['other', 'lines']) if (h.get(k) === '1') { S.show[k] = true; document.querySelector(`[data-show="${k}"]`).checked = true; }
