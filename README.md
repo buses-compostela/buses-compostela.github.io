@@ -1,6 +1,6 @@
-# STELA GTFS (unofficial)
+# Santiago de Compostela bus feeds
 
-GTFS and GTFS-Realtime for the urban buses of Santiago de Compostela (STELA), built from the data behind the STELA Bus app. A stopgap until the Concello publishes its own feeds.
+Unofficial GTFS and GTFS-Realtime for STELA, the urban bus network of Santiago de Compostela, built from the data behind the STELA Bus app. A stopgap until the Concello publishes its own feeds.
 
 | Feed | URL |
 |---|---|
