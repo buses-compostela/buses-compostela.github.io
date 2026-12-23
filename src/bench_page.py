@@ -31,7 +31,11 @@ def day_data(spec):
                 hours=[dict(x=f'{h:02d}', stats=st([r for r in C if hour(r) == h], SRC[:3])) for h in sorted({hour(r) for r in C}) if sum(hour(r) == h for r in C) >= 200],
                 lines=[dict(x=lines.get(l, l), stats=st([r for r in C if r['line'] == l], SRC[:3])) for l in sorted({r['line'] for r in C})],
                 note=note,
-                jitter={s: B.jitter(C, FEED.get(s, s)) for s in SRC[:3]}, ablations=B.ablations(d, since, until))
+                jitter={s: B.jitter(C, FEED.get(s, s)) for s in SRC[:3]})
+
+def ablation(job):
+    spec, name = job; day, hours = spec.split('|')[:2]
+    return B.ablation(B.Day(day), name, *map(float, hours.split('-')))
 
 def segments(day):
     """Every learned segment after replaying a day's stream, with its geometry."""
@@ -62,9 +66,11 @@ def segments(day):
     return out
 
 def main():
-    with concurrent.futures.ProcessPoolExecutor(4) as pool:
-        segs = pool.submit(segments, B.Day(sys.argv[-1].split('|')[0]))
-        days = list(pool.map(day_data, sys.argv[1:])); segs = segs.result()
+    specs, names = sys.argv[1:], [*B.ABLATIONS, *B.OPTIONS]
+    with concurrent.futures.ProcessPoolExecutor(max(1, min(12, (os.cpu_count() or 2) - 2))) as pool:
+        segs = pool.submit(segments, B.Day(specs[-1].split('|')[0])); days = pool.map(day_data, specs)
+        parts = pool.map(ablation, [(s, n) for s in specs for n in names])
+        days = [dict(d, ablations={n: next(parts) for n in names}) for d in days]; segs = segs.result()
     with open(OUT, 'w') as fh: json.dump(dict(params=P.P, days=days, segments=segs), fh, separators=(',', ':'), ensure_ascii=False)
     print(OUT, f'{os.path.getsize(OUT) / 1e3:.0f} kB, {len(segs)} segments')
 

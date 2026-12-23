@@ -25,7 +25,7 @@ import forecast as F, predict as P, rt_server as R, tracker as T
 from forecast import midnight
 
 # Days looked at while choosing settings or designing the method. Scores on them are not evidence: judge on later days.
-SEEN_DAYS = {'2026-12-21', '2026-12-22'}
+SEEN_DAYS = {'2026-12-21', '2026-12-22', '2026-12-23'}       # 2026-12-23: only up to 12:12
 
 SHAPES, STOPS = load_feed(zipfile.ZipFile(f'{HOME}/out/gtfs.zip'))
 
@@ -301,7 +301,7 @@ def trips(day, since=0):
                 total['bus not held'] += 1; out[next(l for a, z, l in LATE if a <= late < z)]['bus not held'] += 1
     return dict(by_late=out, total=total, no_trip=100 * no_trip / max(1, live), changes=changes)
 
-ABLATIONS = {'full model': {}, 'without recent runs (live)': dict(k_live=None), 'without city-wide factor': dict(beta=0),
+ABLATIONS = {'full model': {}, 'without recent runs (live)': dict(k_live=None), 'without city-wide factor': dict(beta=0), 'without time of day': dict(hour=None),
              'history only (no live, no city)': dict(k_live=None, beta=0), 'timetable segment times only': dict(k=1e9, k_live=None, beta=0),
              'distance prior instead of timetable': dict(prior='dist'), 'half blend with constant delay': dict(alpha=0.5)}
 OPTIONS = {'no trips without a bus': dict(pretrip=False)}
@@ -314,12 +314,11 @@ def jitter(rows, src):
     v = sorted(max(x) - min(x) for x in g.values() if len(x) >= 3)
     return v[len(v) // 2] if v else None
 
-def ablations(day, since, until=24):
-    out = {}
-    for name, params in [*ABLATIONS.items(), *OPTIONS.items()]:
-        S, X = run(day, None, since, until=until, **params) if name in OPTIONS else run(day, params, since, until=until)
-        out[name] = dict(stops=stats(S, 'new_feed'), rides=stats(X, 'new'))
-    return out
+def ablation(day, name, since, until=24):
+    S, X = run(day, None, since, until=until, **OPTIONS[name]) if name in OPTIONS else run(day, ABLATIONS[name], since, until=until)
+    return dict(stops=stats(S, 'new_feed'), rides=stats(X, 'new'))
+
+def ablations(day, since, until=24): return {name: ablation(day, name, since, until) for name in (*ABLATIONS, *OPTIONS)}
 
 def report(day, S, X, since=0, starts=()):
     print('SEEN while choosing settings: not evidence that a change works' if day.day in SEEN_DAYS else 'clean day')
@@ -359,7 +358,7 @@ def objective(day, params, since):
     return (stats(S, 'new_feed')['capped'] + stats(X, 'new')['capped']) / 2
 
 GRID = dict(prior=['dist', 'sched', 'mix'], alpha=[0.25, 0.5, 0.75, 0.9, 1.0], k=[1, 3, 8, 20], k_live=[None, 0.5, 2, 5, 12],
-            beta=[0, 0.25, 0.5, 1.0], window=[900, 1800, 3600], late=[0, 30, 60, 90], ready=[0, 45, 120])
+            beta=[0, 0.25, 0.5, 1.0], window=[900, 1800, 3600], late=[0, 30, 60, 90], ready=[0, 45, 120], hour=[None, 3, 8, 20])
 
 def tune(day, since, rounds=2):
     """Coordinate descent over GRID on the queries of one day from the hour `since`."""
@@ -376,19 +375,21 @@ def tune(day, since, rounds=2):
     print('best', score, best)
 
 GRACES, LINGERS = [0, 180, 300, 900, 1200], [900, 1200, 1800]        # s, for forecast.GRACE and LINGER
+USUAL = F.GRACE, F.LINGER         # a worker process scores several settings in turn, so not read from there
 
 def cv_scores(job):
     """{(view, half hour): [sum of capped errors, cases]} of each setting on one day. A setting is a tuple of (name, value)."""
     spec, settings = job
-    d, hours = spec.split(':'); since, until = map(float, hours.split('-')); day, out, usual = Day(d), {}, (F.GRACE, F.LINGER)
+    d, hours = spec.split(':'); since, until = map(float, hours.split('-')); day, out = Day(d), {}
     for x in settings:
-        params = dict(x); F.GRACE = params.pop('grace', usual[0]); F.LINGER = max(F.GRACE, params.pop('linger', usual[1]))
+        params = dict(x); F.GRACE = params.pop('grace', USUAL[0]); F.LINGER = max(F.GRACE, params.pop('linger', USUAL[1]))
         c = out[x] = collections.defaultdict(lambda: [0, 0])
         for r in run(day, params, since, rides=False, until=until, starts=True)[0]:
             e = 600 if r['new_feed'] is None else min(600, abs(r['new_feed'] - r['actual']))
             for v in ['riders'] * (not r['extra']) + ['first stops'] * r['first']:
                 k = c[(v, d, int(r['now'] // 1800))]; k[0] += e; k[1] += 1
         out[x] = dict(c)
+    F.GRACE, F.LINGER = USUAL
     return out
 
 def cv(specs, block=4):

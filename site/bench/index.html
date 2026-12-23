@@ -59,7 +59,7 @@ svg { display: block; width: 100%; height: auto; }
 <p class="note">Stretches between consecutive stops with at least 5 recorded runs. Click one for its numbers.</p>
 
 <h2>Limits</h2>
-<p>The recordings cover under two days, so day-of-week and hour-of-day effects are not learned. Two of the three periods were studied while designing the method. Dec 22 from 12:00 is an independent check, but it is two hours of one day and has almost no first stops. Trips are inferred, because the source has no trip id. The error at the next stops includes the 16 s median gap between position fixes. Buses that never report a position are missing from the actual times.</p>
+<p>The recordings cover under two days of service, all on weekdays, so differences between days of the week are not learned. The first two periods were studied while designing the method. The time-of-day factor was added on Dec 23 after looking at the last two. Before it, the mean error capped at 10 min was 130 s on Dec 22 from 14:18 and 132 s on Dec 23, on data the method had not seen. Trips are inferred, because the source has no trip id. The error at the next stops includes the 16 s median gap between position fixes. Buses that never report a position are missing from the actual times.</p>
 <div id="tip"></div>
 
 <script>

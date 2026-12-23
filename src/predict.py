@@ -2,23 +2,29 @@
 
 A segment is a pair of consecutive stops, shared by every line that runs it. Its expected duration, at time now:
 
-    hist  = (n * median of its past durations + k * prior) / (n + k)
+    hist  = (n * median of its past durations + k * prior) / (n + k) * hour
     live  = n_r / (n_r + k_live) * mean of (duration - hist) over the n_r runs of the last `window` s
     T     = (hist + live) * city ** beta
 
 prior is the mean of the timetable's time for the segment and a + b * length fitted on the history (only the latter when the
 timetable puts both stops in one minute), and city is the ratio of
-observed to expected time over all segments in the last `window` s (traffic everywhere). A bus on the road arrives at a stop after
+observed to expected time over all segments in the last `window` s (traffic everywhere). hour is the usual ratio at that time of day,
+from earlier days of the same kind (Monday to Friday, Saturday, Sunday), 1 without any: see Model.hour(). At 06:50 buses take 20% less
+time than usual, and before the first runs of the day nothing else says so. A bus on the road arrives at a stop after
 the sum of T ahead of it; the published time is alpha times that plus (1 - alpha) times the timetable plus the current delay. A bus
 waiting at its first stop leaves at max(departure + late, now + ready). Durations only come from fixes already received.
 
 Model: add fixes with fix() in the order they arrive, ask times() for a trip. State is bounded: HISTORY durations per segment."""
 import bisect, collections, json, math, statistics
-from arrivals import Chainer, passes, ts
+from datetime import datetime
+from arrivals import TZ, Chainer, passes, ts
 
-# Chosen on 2026-12-21 after 19:00 (bench.py tune); 2026-12-22 was held out.
-P = dict(k=8, k_live=2, window=3600, beta=1.0, alpha=1.0, prior='mix', late=30, ready=45)
+# Chosen on 2026-12-21 after 19:00 (bench.py tune); 2026-12-22 was held out. hour: added on 2026-12-23 at 12:12, 8 like k, not tuned.
+P = dict(k=8, k_live=2, window=3600, beta=1.0, alpha=1.0, prior='mix', late=30, ready=45, hour=8)
 HISTORY = 300
+SLOT = 1800          # s, for the time of day
+
+def kind(d): return max(0, d.weekday() - 4)      # 0 Monday to Friday, 1 Saturday, 2 Sunday
 
 class Model:
     def __init__(self, shapes, stops, params=None):
@@ -32,7 +38,7 @@ class Model:
 
     def __getstate__(self):
         """Everything learned, without the feed's shapes and stops: attach() puts the current ones back."""
-        d = dict(self.__dict__, stops=None)
+        d = {k: v for k, v in dict(self.__dict__, stops=None).items() if k != 'usual'}      # usual is rebuilt from obs
         d['chainer'] = dict(self.chainer.__dict__, shapes=None)
         return d
 
@@ -69,7 +75,8 @@ class Model:
                 self.b = max(0.05, (f[0] * f[4] - f[1] * f[2]) / den)
                 self.a = max(0.0, (f[2] - self.b * f[1]) / f[0])
 
-    def duration(self, seg, length, sched, now, city=True):
+    def duration(self, seg, length, sched, now, city=True, at=None):
+        """Expected at time now for a bus that runs the segment at time `at` (default now)."""
         p = self.p
         prior = self.a + self.b * length
         # the timetable is in whole minutes: two stops in one minute are 0 s apart there, which says nothing
@@ -81,13 +88,49 @@ class Model:
             med = self.med.get(seg)
             if med is None: med = self.med[seg] = statistics.median(d for _, d in v)
             hist = (len(v) * med + p['k'] * prior) / (len(v) + p['k'])
-            r = []
+            r, here = [], hist * self.hour(seg, now, now)
+            hist *= self.hour(seg, at or now, now)
             for t, d in reversed(v):
                 if now - t > p['window']: break
-                r.append(max(-hist, min(2 * hist, d - hist)))
+                r.append(max(-here, min(2 * here, d - here)))
             if r and p['k_live'] is not None: live = sum(r) / (len(r) + p['k_live'])
         T = max(3.0, hist + live)
         return T * self.city(now) ** p['beta'] if city and p['beta'] else T
+
+    def hour(self, seg, at, now):
+        """Usual time at the time of day of `at` over the usual time of the whole day: city-wide within an hour of it, and then the
+        segment's own runs within an hour of it, which count as much as the city once there are p['hour'] of them."""
+        k = self.p['hour']
+        if k is None: return 1.0
+        u = getattr(self, 'usual', None)
+        if u is None or not u['from'] <= now < u['to']: u = self.usual = self.usual_day(now)
+        slot = int(at // SLOT); v = u['ratio'].get((seg, slot))
+        if v is not None: return v
+        d = datetime.fromtimestamp(slot * SLOT, TZ); b = (d.hour * 3600 + d.minute * 60) // SLOT; n = 86400 // SLOT
+        x = [u['city'].get((b + i) % n, (0, 0)) for i in (-1, 0, 1)]
+        v = (sum(a for a, _ in x) / u['mean'] + 7200) / (sum(b for _, b in x) + 7200)      # 2 h of running time count as a ratio of 1
+        med, runs = u['seg'].get(seg, (1, ())); mid = (b + .5) * SLOT
+        near = [y for s, y in runs if abs((s - mid + 43200) % 86400 - 43200) <= 3600]
+        if near: v = (len(near) * statistics.median(near) / med + k * v) / (len(near) + k)
+        u['ratio'][(seg, slot)] = v
+        return v
+
+    def usual_day(self, now):
+        """What hour() needs on the day of `now`, from the runs of earlier days of the same kind."""
+        d = datetime.fromtimestamp(now, TZ).replace(hour=0, minute=0, second=0, microsecond=0); start = d.timestamp()
+        same, city, segs = {}, collections.defaultdict(lambda: [0.0, 0.0]), {}
+        for seg, v in self.obs.items():
+            runs = []
+            for t, x in v:
+                if t >= start: break
+                h = int(t // 3600)
+                if h not in same: e = datetime.fromtimestamp(h * 3600, TZ); same[h] = e.hour * 3600 if kind(e) == kind(d) else None
+                if same[h] is not None: runs.append((same[h] + t % 3600, x))
+            if len(runs) < 8: continue
+            med = statistics.median(x for _, x in runs); segs[seg] = (med, runs)
+            for s, x in runs: c = city[int(s // SLOT)]; c[0] += min(x, 3 * med); c[1] += med
+        return dict(city=city, seg=segs, ratio={}, mean=sum(a for a, _ in city.values()) / max(1.0, sum(b for _, b in city.values())) or 1.0,
+                    **{'from': start, 'to': start + 86400})
 
     def city(self, now):
         q = self.recent
@@ -109,7 +152,7 @@ class Model:
             t = max(midnight + sched[0] + p['late'], now + p['ready'])
             out.append(t)
             for i in range(1, len(stops)):
-                t += self.duration((stops[i - 1], stops[i]), progress[i] - progress[i - 1], sched[i] - sched[i - 1], now)
+                t += self.duration((stops[i - 1], stops[i]), progress[i] - progress[i - 1], sched[i] - sched[i - 1], now, at=t)
                 out.append(t)
             start, base = 1, out[0] - midnight - sched[0]      # delay carried down the line by the constant-delay estimate
         else:
@@ -118,7 +161,7 @@ class Model:
                 if i:
                     length = progress[i] - progress[i - 1]
                     share = 1.0 if i > nxt else max(0.0, min(1.0, (progress[i] - prog) / length)) if length > 0 else 0.0
-                    t += share * self.duration((stops[i - 1], stops[i]), length, sched[i] - sched[i - 1], now)
+                    t += share * self.duration((stops[i - 1], stops[i]), length, sched[i] - sched[i - 1], now, at=t)
                 out.append(t)
             start, base = 0, delay
         a = p['alpha']
