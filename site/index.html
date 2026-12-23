@@ -13,6 +13,9 @@ h1 { line-height: 1.2; }
 h2 { font-size: 1.2rem; margin: 2rem 0 .5rem; }
 li { margin: .25rem 0; }
 iframe { display: block; width: 100%; height: 30rem; max-height: 80vh; box-sizing: border-box; border: 1px solid #8886; border-radius: 6px; }
+/* Transitous at 75%, so that its desktop layout fits */
+.departures { height: 30rem; overflow: hidden; }
+.departures iframe { width: calc(100% / .75); height: 40rem; max-height: none; transform: scale(.75); transform-origin: 0 0; }
 </style>
 </head>
 <body>
@@ -26,6 +29,7 @@ iframe { display: block; width: 100%; height: 30rem; max-height: 80vh; box-sizin
 
 <h2>Now in Transitous</h2>
 <p>Since December 23, 2026, these buses are in <a href="https://transitous.org/">Transitous</a>, a free, community-run routing service for public transport. It plans trips with them and shows realtime departures, for example at <a href="https://api.transitous.org/?stopId=es-Autob%C3%BAs-urbano-de-Santiago-de-Compostela_000409">Praza de Galicia</a>.</p>
+<div class="departures"><iframe src="https://api.transitous.org/?stopId=es-Autob%C3%BAs-urbano-de-Santiago-de-Compostela_000409" title="Live departures at Praza de Galicia in Transitous" loading="lazy"></iframe></div>
 <p>Apps built on Transitous get them too. One is <a href="https://publit.eu">Publit</a>, free and open source, for <a href="https://apps.apple.com/app/id6824481988">iPhone and Apple Watch</a> and <a href="https://github.com/elija-7580/Publit/releases/tag/native-latest">Android (beta)</a>. <a href="https://transitous.org/">More apps</a>.</p>
 
 <h2>Live map</h2>
