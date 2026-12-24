@@ -12,6 +12,8 @@ Both realtime feeds also exist as `.json`, and `/health` reports status. Buses r
 
 **In Transitous since 2026-12-23.** [Transitous](https://transitous.org/), a community-run routing service, imports the GTFS nightly and uses the trip updates (not the vehicle positions). Apps built on it, such as [Publit](https://publit.eu), can show these buses with realtime departures.
 
+**Next buses at your stop:** [parada](https://buses-compostela.github.io/parada/), in large type. It is [Autobús Santiago](https://github.com/palmentropyc/buses-santiago) by palmentropyc (MIT), reading our trip updates (`web/build.sh`).
+
 **How good is it?** The [prediction benchmark](https://buses-compostela.github.io/bench/) compares our predicted times and the app's with when buses came. The [route and tracking check](https://buses-compostela.github.io/check/) shows a day of bus positions on the map.
 
 ## License

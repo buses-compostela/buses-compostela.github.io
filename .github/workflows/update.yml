@@ -63,9 +63,10 @@ jobs:
           if [ "${{ steps.decide.outputs.publish }}" = true ]; then
             python src/update.py --prune
             cp out/gtfs.zip site/gtfs.zip
+            python src/parada_times.py out/gtfs.zip
             msg="update feed"
           fi
-          git add data site/gtfs.zip
+          git add data site/gtfs.zip site/parada/horas.json
           if git diff --cached --quiet; then exit 0; fi
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m "$msg"
           git push

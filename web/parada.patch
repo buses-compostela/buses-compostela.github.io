@@ -1,0 +1,372 @@
+diff --git a/next.config.ts b/next.config.ts
+index 6bcbe28..cf240be 100644
+--- a/next.config.ts
++++ b/next.config.ts
+@@ -1,9 +1,10 @@
+ import type { NextConfig } from "next";
+ 
++/** Static export served under /parada/ on GitHub Pages. */
+ const nextConfig: NextConfig = {
+-  /* config options here */
+-  cacheComponents: true,
+-  partialPrefetching: true,
++  output: "export",
++  basePath: "/parada",
++  trailingSlash: true,
+ };
+ 
+ export default nextConfig;
+diff --git a/public/sw.js b/public/sw.js
+index 848cfd7..ed93049 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -1,14 +1,14 @@
+ // Solo para que la web abra sin cobertura y pueda decirlo. Los tiempos nunca se guardan.
+-const CACHE = "autobus-v1";
++const CACHE = "parada-v1";
+ 
+ self.addEventListener("install", (e) => {
+-  e.waitUntil(caches.open(CACHE).then((c) => c.add("/")).then(() => self.skipWaiting()));
++  e.waitUntil(caches.open(CACHE).then((c) => c.add("/parada/")).then(() => self.skipWaiting()));
+ });
+ 
+ self.addEventListener("activate", (e) => {
+   e.waitUntil(
+     caches.keys()
+-      .then((claves) => Promise.all(claves.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
++      .then((claves) => Promise.all(claves.filter((k) => k.startsWith("parada-") && k !== CACHE).map((k) => caches.delete(k))))
+       .then(() => self.clients.claim()),
+   );
+ });
+@@ -17,10 +17,10 @@ async function inicio(peticion) {
+   const cache = await caches.open(CACHE);
+   try {
+     const r = await fetch(peticion, { signal: AbortSignal.timeout(4000) });
+-    if (r.ok) await cache.put("/", r.clone());
++    if (r.ok) await cache.put("/parada/", r.clone());
+     return r;
+   } catch {
+-    return (await cache.match("/")) ?? Response.error();
++    return (await cache.match("/parada/")) ?? Response.error();
+   }
+ }
+ 
+@@ -36,6 +36,6 @@ async function estatico(peticion) {
+ self.addEventListener("fetch", (e) => {
+   const url = new URL(e.request.url);
+   if (e.request.method !== "GET" || url.origin !== location.origin) return;
+-  if (e.request.mode === "navigate" && url.pathname === "/") e.respondWith(inicio(e.request));
+-  else if (url.pathname.startsWith("/_next/static/")) e.respondWith(estatico(e.request));
++  if (e.request.mode === "navigate" && url.pathname === "/parada/") e.respondWith(inicio(e.request));
++  else if (url.pathname.startsWith("/parada/_next/static/")) e.respondWith(estatico(e.request));
+ });
+diff --git a/src/app/ayuda/page.tsx b/src/app/ayuda/page.tsx
+index da319cc..3b66a0a 100644
+--- a/src/app/ayuda/page.tsx
++++ b/src/app/ayuda/page.tsx
+@@ -47,14 +47,16 @@ export default function Ayuda() {
+ 
+       <h2>De dónde salen los datos</h2>
+       <p>
+-        Esta web no está hecha por Tussa ni por el Concello de Santiago de Compostela. Los datos se obtienen en
+-        tiempo real de las mismas fuentes que utiliza la app oficial STELA Bus, que debe tomarse siempre como la
+-        fuente oficial.
++        Esta web no está hecha por Stela Bus ni por el Concello de Santiago de Compostela. Los minutos son una
++        estimación nuestra a partir de la posición de los autobuses. La fuente oficial es la app STELA Bus.
+       </p>
+       <p lang="gl">
+-        Esta web non está desenvolvida por Tussa nin polo Concello de Santiago de Compostela. Os datos extráense en
+-        tempo real das mesmas fontes que utiliza a app oficial STELA Bus, que deberá tomarse sempre como a fonte
+-        oficial e prevalente desta información.
++        Esta web non está feita por Stela Bus nin polo Concello de Santiago de Compostela. Os minutos son unha
++        estimación nosa a partir da posición dos autobuses. A fonte oficial é a app STELA Bus.
++      </p>
++      <p>
++        La web es <a href="https://github.com/palmentropyc/buses-santiago">Autobús Santiago, de palmentropyc</a> (
++        <a href="/parada/LICENSE.txt">licencia MIT</a>). Los datos de tiempos se publican con licencia CC BY-SA 4.0.
+       </p>
+ 
+       <h2>Tu ubicación</h2>
+diff --git a/src/app/layout.tsx b/src/app/layout.tsx
+index 4a416aa..e8826ac 100644
+--- a/src/app/layout.tsx
++++ b/src/app/layout.tsx
+@@ -18,7 +18,7 @@ const cifras = localFont({
+ });
+ 
+ export const metadata: Metadata = {
+-  metadataBase: new URL("https://buses.aiz.es"),
++  metadataBase: new URL("https://buses-compostela.github.io"),
+   title: "Autobús Santiago",
+   description: "Los próximos autobuses de tu parada en Santiago de Compostela, en grande y sin escribir nada.",
+   appleWebApp: { capable: true, title: "Autobús", statusBarStyle: "default" },
+diff --git a/src/app/manifest.ts b/src/app/manifest.ts
+index d354741..cfee141 100644
+--- a/src/app/manifest.ts
++++ b/src/app/manifest.ts
+@@ -1,19 +1,21 @@
+ import type { MetadataRoute } from "next";
+ 
++export const dynamic = "force-static";
++
+ export default function manifest(): MetadataRoute.Manifest {
+   return {
+     name: "Autobús Santiago",
+     short_name: "Autobús",
+     description: "Los próximos autobuses de tu parada en Santiago de Compostela, en grande.",
+     lang: "es",
+-    start_url: "/",
++    start_url: "/parada/",
+     display: "standalone",
+     background_color: "#ffffff",
+     theme_color: "#ffffff",
+     icons: [
+-      { src: "/icono-192.png", sizes: "192x192", type: "image/png" },
+-      { src: "/icono-512.png", sizes: "512x512", type: "image/png" },
+-      { src: "/icono-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
++      { src: "/parada/icono-192.png", sizes: "192x192", type: "image/png" },
++      { src: "/parada/icono-512.png", sizes: "512x512", type: "image/png" },
++      { src: "/parada/icono-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+     ],
+   };
+ }
+diff --git a/src/components/Aplicacion.tsx b/src/components/Aplicacion.tsx
+index b3cb807..8516b56 100644
+--- a/src/components/Aplicacion.tsx
++++ b/src/components/Aplicacion.tsx
+@@ -90,7 +90,7 @@ export function Aplicacion() {
+     const codigos = hayCerca || vista.tipo === "lista" ? opciones.map((p) => p.codigo) : [];
+     return elegida && ix?.paradas.has(elegida) ? [...new Set([...codigos, elegida])] : codigos;
+   }, [hayCerca, vista.tipo, opciones, elegida, ix]);
+-  const { tiempos, fallo } = useTiempos(pedidas);
++  const { tiempos, fallo } = useTiempos(pedidas, ix?.red);
+ 
+   const automatica = useRef<string>(undefined);
+   const parada = useMemo<ParadaVista | undefined>(() => {
+diff --git a/src/components/ServiceWorker.tsx b/src/components/ServiceWorker.tsx
+index eaa62a3..d245a70 100644
+--- a/src/components/ServiceWorker.tsx
++++ b/src/components/ServiceWorker.tsx
+@@ -4,7 +4,7 @@ import { useEffect } from "react";
+ 
+ export function ServiceWorker() {
+   useEffect(() => {
+-    if (process.env.NODE_ENV === "production") void navigator.serviceWorker?.register("/sw.js").catch(() => {});
++    if (process.env.NODE_ENV === "production") void navigator.serviceWorker?.register("/parada/sw.js").catch(() => {});
+   }, []);
+   return null;
+ }
+diff --git a/src/hooks/useRed.ts b/src/hooks/useRed.ts
+index 7d33589..07c8d3c 100644
+--- a/src/hooks/useRed.ts
++++ b/src/hooks/useRed.ts
+@@ -18,7 +18,7 @@ export function useRed() {
+       const guardada = leer<Red>(CLAVE);
+       if (guardada) setRed(guardada);
+       try {
+-        const r = await fetch("/api/red", { signal: AbortSignal.timeout(12000) });
++        const r = await fetch("/parada/red.json", { signal: AbortSignal.timeout(12000) });
+         if (!r.ok) throw new Error(String(r.status));
+         const nueva = (await r.json()) as Red;
+         if (!vivo) return;
+diff --git a/src/hooks/useTiempos.ts b/src/hooks/useTiempos.ts
+index 27c75e3..27ae75b 100644
+--- a/src/hooks/useTiempos.ts
++++ b/src/hooks/useTiempos.ts
+@@ -1,21 +1,35 @@
+ import { useEffect, useState } from "react";
+-import type { Tiempos } from "@/lib/tipos.ts";
++import { leerFeed, type Feed, type Horario } from "@/lib/rt.ts";
++import type { Red, Tiempos } from "@/lib/tipos.ts";
+ 
++const RT = "https://manueldeprada.com/stela-gtfs-rt";
++/** Sin posiciones nuevas desde hace más de esto, los tiempos no valen. */
++const SIN_DATOS = 60_000;
+ const CADA = 15_000;
+ const REINTENTO = 5_000;
+ /** Pasado esto, unos minutos de espera ya no son verdad y no se enseñan. */
+ const CADUCA = 60_000;
+ 
++/** El horario cambia como mucho una vez al día; se vuelve a pedir cada hora. */
++let horario: { datos: Horario; hora: number } | undefined;
++async function pedirHorario(): Promise<Horario> {
++  if (horario && Date.now() - horario.hora < 3_600_000) return horario.datos;
++  const r = await fetch("/parada/horas.json", { signal: AbortSignal.timeout(20_000) });
++  if (!r.ok) throw new Error(String(r.status));
++  horario = { datos: (await r.json()) as Horario, hora: Date.now() };
++  return horario.datos;
++}
++
+ type Estado = { tiempos: Tiempos; fallo: boolean };
+ const VACIO: Estado = { tiempos: {}, fallo: false };
+ 
+ /** Tiempos de llegada de varias paradas, solo mientras la pantalla está a la vista. */
+-export function useTiempos(codigos: string[]): Estado {
++export function useTiempos(codigos: string[], red: Red | undefined): Estado {
+   const clave = [...codigos].sort().join(",");
+   const [estado, setEstado] = useState<Estado>(VACIO);
+ 
+   useEffect(() => {
+-    if (!clave) return;
++    if (!clave || !red) return;
+     let vivo = true;
+     let recibido = 0;
+     let turno = 0;
+@@ -26,9 +40,16 @@ export function useTiempos(codigos: string[]): Estado {
+       const mio = ++turno;
+       let bien = false;
+       try {
+-        const r = await fetch(`/api/tiempos?paradas=${clave}`, { signal: AbortSignal.timeout(10_000) });
+-        if (!r.ok) throw new Error(String(r.status));
+-        const tiempos = (await r.json()) as Tiempos;
++        const horas = await pedirHorario();
++        const [feed, salud] = await Promise.all(
++          ["trip-updates.json", "health"].map(async (f) => {
++            const r = await fetch(`${RT}/${f}`, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
++            if (!r.ok) throw new Error(String(r.status));
++            return r.json();
++          }),
++        );
++        if (!(Date.now() - Date.parse(salud.last_poll) < SIN_DATOS)) throw new Error("feed parado");
++        const tiempos = leerFeed(clave.split(","), feed as Feed, horas, red!, Date.now() / 1000);
+         if (!vivo || mio !== turno) return;
+         bien = true;
+         recibido = Date.now();
+@@ -55,7 +76,7 @@ export function useTiempos(codigos: string[]): Estado {
+       document.removeEventListener("visibilitychange", visibilidad);
+       window.removeEventListener("online", pedir);
+     };
+-  }, [clave]);
++  }, [clave, red]);
+ 
+   return estado;
+ }
+diff --git a/src/lib/rt.ts b/src/lib/rt.ts
+new file mode 100644
+index 0000000..b153fe7
+--- /dev/null
++++ b/src/lib/rt.ts
+@@ -0,0 +1,55 @@
++import type { Llegada, Red, Tiempos } from "./tipos.ts";
++
++/** Horario programado de cada viaje (horas.json): salida y perfil, en segundos; las posiciones son las de stopSequence. */
++export type Horario = { perfiles: number[][]; viajes: Record<string, [salida: number, perfil: number]> };
++
++/** Lo que se usa del GTFS-Realtime (TripUpdates en JSON): el retraso, en segundos, sobre el horario. */
++export type Feed = {
++  entity?: {
++    tripUpdate: {
++      trip: { tripId: string; startDate: string; routeId: string };
++      stopTimeUpdate?: { stopSequence: number; stopId: string; arrival: { delay?: number } }[];
++    };
++  }[];
++};
++
++const horaEnMadrid = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", hourCycle: "h23" });
++
++/** Las 00:00 de un día de servicio "AAAAMMDD" en Santiago, en segundos: doce horas antes del mediodía, como en GTFS. */
++export function medianoche(dia: string): number {
++  const mediodia = Date.UTC(+dia.slice(0, 4), +dia.slice(4, 6) - 1, +dia.slice(6), 12);
++  const desfase = Number(horaEnMadrid.format(mediodia)) - 12;
++  return mediodia / 1000 - (12 + desfase) * 3600;
++}
++
++/** Minutos hasta el próximo autobús de cada línea en cada parada. */
++export function leerFeed(codigos: string[], feed: Feed, horario: Horario, red: Red, ahora: number): Tiempos {
++  // Al final de un recorrido no se sube nadie, salvo en las circulares.
++  const vuelta = new Set(red.trayectos.filter((t) => t.circular).map((t) => `${t.linea} ${t.paradas[0]}`));
++  const pedidas = new Set(codigos);
++  const primero = new Map<string, { parada: string; linea: string; segundos: number }>();
++  for (const { tripUpdate } of feed.entity ?? []) {
++    const { tripId, startDate, routeId: linea } = tripUpdate.trip;
++    // Un viaje que no está en el horario (cambió hace un momento) no se puede situar.
++    const viaje = horario.viajes[tripId];
++    if (!viaje) continue;
++    const salida = medianoche(startDate) + viaje[0];
++    const pasos = tripUpdate.stopTimeUpdate ?? [];
++    pasos.forEach((paso, i) => {
++      const parada = paso.stopId;
++      if (!pedidas.has(parada) || (i === pasos.length - 1 && !vuelta.has(`${linea} ${parada}`))) return;
++      const programado = horario.perfiles[viaje[1]][paso.stopSequence - 1];
++      if (programado === undefined) return;
++      const segundos = salida + programado + (paso.arrival.delay ?? 0) - ahora;
++      const clave = `${parada} ${linea}`;
++      if (segundos >= -30 && segundos < (primero.get(clave)?.segundos ?? Infinity)) {
++        primero.set(clave, { parada, linea, segundos });
++      }
++    });
++  }
++  const tiempos: Tiempos = Object.fromEntries(codigos.map((c) => [c, [] as Llegada[]]));
++  for (const { parada, linea, segundos } of [...primero.values()].sort((a, b) => a.segundos - b.segundos)) {
++    tiempos[parada].push({ linea, minutos: Math.max(0, Math.floor(segundos / 60)) });
++  }
++  return tiempos;
++}
+diff --git a/src/lib/textos.ts b/src/lib/textos.ts
+index 33166d0..eedccde 100644
+--- a/src/lib/textos.ts
++++ b/src/lib/textos.ts
+@@ -29,7 +29,7 @@ const es = {
+   y: "y",
+   paraEn: "Después para en",
+   siguePor: "El resto del recorrido cambia según el autobús.",
+-  aviso: "Web no oficial. Datos en tiempo real de Stela Bus.",
++  aviso: "Web no oficial. Los tiempos son una estimación.",
+   ayuda: "Ayuda",
+   vozLinea: (n: string, sitio: string, min: number) =>
+     `El ${n}${sitio ? `, hacia ${sitio}` : ""}, ${min <= 0 ? "ya llega" : min === 1 ? "llega en 1 minuto" : `llega en ${min} minutos`}.`,
+@@ -66,7 +66,7 @@ const gl: typeof es = {
+   y: "e",
+   paraEn: "Despois para en",
+   siguePor: "O resto do percorrido cambia segundo o autobús.",
+-  aviso: "Web non oficial. Datos en tempo real de Stela Bus.",
++  aviso: "Web non oficial. Os tempos son unha estimación.",
+   ayuda: "Axuda",
+   vozLinea: (n, sitio, min) =>
+     `O ${n}${sitio ? `, cara a ${sitio}` : ""}, ${min <= 0 ? "xa chega" : min === 1 ? "chega en 1 minuto" : `chega en ${min} minutos`}.`,
+diff --git a/test/logica.test.mts b/test/logica.test.mts
+index beb0893..b775e40 100644
+--- a/test/logica.test.mts
++++ b/test/logica.test.mts
+@@ -5,7 +5,7 @@ import { elegirParada, masCercanas, minutosAndando } from "../src/lib/cerca.ts";
+ import { contraste } from "../src/lib/color.ts";
+ import { destinos, indexar, siguientesParadas } from "../src/lib/destino.ts";
+ import { partirNombre } from "../src/lib/nombres.ts";
+-import { leerTiempos } from "../src/lib/stela.ts";
++import { leerFeed, medianoche } from "../src/lib/rt.ts";
+ import { motivoDe, muestrasDe, peticionVoz } from "../src/lib/voz.ts";
+ import type { Red } from "../src/lib/tipos.ts";
+ 
+@@ -72,11 +72,27 @@ test("elige la más cercana, salta la vacía y no baila con el GPS", () => {
+   assert.equal(minutosAndando(150), 4);
+ });
+ 
+-test("los tiempos se ordenan y los de otra empresa se descartan", () => {
+-  const t = (codigoLinea: string, minutos: number, esEmpresaPropia = true) =>
+-    ({ codigoParada: "000599", codigoLinea, minutos, esEmpresaPropia });
+-  assert.deepEqual(leerTiempos(["000599"], [t("000001", 9), t("000003", -1), t("000009", 1, false)]), {
+-    "000599": [{ linea: "000003", minutos: 0 }, { linea: "000001", minutos: 9 }] });
++test("el próximo de cada línea: horario más retraso, sin los que acaban ahí", () => {
++  const cero = medianoche("20261224");
++  assert.equal(new Date(cero * 1000).toISOString(), "2026-12-23T23:00:00.000Z");
++  assert.equal(new Date(medianoche("20260701") * 1000).toISOString(), "2026-06-30T22:00:00.000Z");
++  // Cada viaje: paradas y segundos desde ahora hasta cada una, con 100 s de retraso sobre el horario.
++  const viajes = [
++    ["000001", ["000599", 600], ["x", 900]],
++    ["000001", ["000599", 200], ["x", 300]],
++    ["000003", ["000599", -20], ["x", 90]],
++    ["000005", ["x", 10], ["000599", 60]],
++    ["000009", ["000599", -90], ["x", 90]],
++  ] as [string, ...[string, number][]][];
++  const horario = {
++    perfiles: viajes.map(([, ...p]) => p.map(([, s]) => s - p[0][1])),
++    viajes: Object.fromEntries(viajes.map(([, p], i) => [`v${i}`, [p[1] - 100, i] as [number, number]])),
++  };
++  const entity = viajes.map(([routeId, ...p], i) => ({ tripUpdate: {
++    trip: { tripId: `v${i}`, startDate: "20261224", routeId },
++    stopTimeUpdate: p.map(([stopId], j) => ({ stopSequence: j + 1, stopId, arrival: { delay: 100 } })) } }));
++  assert.deepEqual(leerFeed(["000599"], { entity }, horario, red, cero), {
++    "000599": [{ linea: "000003", minutos: 0 }, { linea: "000001", minutos: 3 }] });
+ });
+ 
+ const juntar = async (r: Response) => {
