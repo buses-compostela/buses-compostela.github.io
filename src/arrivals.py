@@ -210,10 +210,11 @@ def unseen(ch, stops):
 def next_pass(times, windows, t, end, horizon=3600):
     """Next pass at or after t - 30 s, from sorted times. None if there is none within the horizon, or if another bus may have passed
     before it unseen: then the answer is not known. The same goes for the last hour before `end`, the end of the recording: only the
-    buses that came soon would count."""
+    buses that came soon would count. A pass within 30 s of t gives no answer either: fixes are 29 s apart (median), so the recording
+    cannot tell whether that bus had already gone."""
     if t > end - horizon: return None
     i = bisect.bisect_left(times, t - 30)
-    if i == len(times) or times[i] - t > horizon: return None
+    if i == len(times) or times[i] - t > horizon or times[i] <= t + 30: return None
     return None if any(lo < times[i] and hi > t - 30 for lo, hi in windows) else times[i]
 
 def holdout(ch):

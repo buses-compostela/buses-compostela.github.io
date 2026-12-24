@@ -3,7 +3,7 @@ same code.
 
 - A trip with a bus: predict.py from the bus's position. Without a model the tracker's delay is repeated.
 - A trip without a bus yet, leaving within HORIZON: it leaves on time plus the usual start delay, or about now when that has passed.
-  GRACE s after the timetable it is given up, and apps show the timetable again.
+  GRACE s after the timetable its first stop goes back to the timetable, and LINGER s after it the other stops do.
 
 Tried on 2026-12-21 and -22 without a measurable gain: bounding a departure by the arrival of the bus expected to make it."""
 import bisect, collections, math
@@ -13,7 +13,7 @@ import rt_server as R, shapes as SH, tracker as T
 STALE = 180          # s without a new position: no longer a running bus
 HORIZON = 3600       # s
 GRACE = 600          # s: 90% of the departures seen left within 4 to 8 min (dep_check.py). Longer keeps saying "now" at first stops
-LINGER = GRACE       # s: later stops keep an overdue trip until then. 1200 is to be tested on 2026-12-23 (bench.py cv, linger)
+LINGER = 1200        # s: later stops keep an overdue trip until then (fixed 2026-12-22, judged on 2026-12-23)
 
 Bus = collections.namedtuple('Bus', 'id line tray fix trip delay status prog hdg')      # fix: (t, lat, lon, km/h); trip may be None
 Forecast = collections.namedtuple('Forecast', 'bus nxt delays day')  # bus None: not running yet. delays: s, at stop nxt and each later

@@ -25,7 +25,7 @@ import forecast as F, predict as P, rt_server as R, tracker as T
 from forecast import midnight
 
 # Days looked at while choosing settings or designing the method. Scores on them are not evidence: judge on later days.
-SEEN_DAYS = {'2026-12-21', '2026-12-22', '2026-12-23'}       # 2026-12-23: only up to 12:12
+SEEN_DAYS = {'2026-12-21', '2026-12-22', '2026-12-23'}
 
 SHAPES, STOPS = load_feed(zipfile.ZipFile(f'{HOME}/out/gtfs.zip'))
 
