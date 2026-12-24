@@ -22,9 +22,17 @@ h1 { line-height: 1.2; }
 h2 { font-size: 1.2rem; margin: 2rem 0 .5rem; }
 li { margin: .25rem 0; }
 iframe { display: block; width: 100%; height: 30rem; max-height: 80vh; box-sizing: border-box; border: 1px solid #8886; border-radius: 6px; }
-/* Transitous at 75%, so that its desktop layout fits */
-.departures { height: 30rem; overflow: hidden; }
-.departures iframe { width: calc(100% / .75); height: 40rem; max-height: none; transform: scale(.75); transform-origin: 0 0; }
+/* The demos: three tiles in a row, wider than the text; one column on narrow screens */
+.demos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; width: min(78rem, 100vw - 2rem); margin-left: 50%; transform: translateX(-50%); }
+.demos section { display: grid; grid-template-rows: subgrid; grid-row: span 3; gap: 0; }
+.demos h3 { font-size: 1rem; margin: 0; }
+.demos p { margin: .25rem 0 .5rem; }
+.demos iframe { height: 40rem; }
+@media (max-width: 60rem) {
+  .demos { grid-template-columns: minmax(0, 1fr); width: auto; margin: 0; transform: none; }
+  .demos section { display: block; }
+  .demos iframe { height: 32rem; }
+}
 </style>
 </head>
 <body>
@@ -36,20 +44,30 @@ iframe { display: block; width: 100%; height: 30rem; max-height: 80vh; box-sizin
 <li><a href="https://manueldeprada.com/stela-gtfs-rt/trip-updates.pb">Trip updates</a>: predicted times at the stops ahead</li>
 </ul>
 
+<h2>Try it</h2>
+<div class="demos">
+<section>
+<h3><a href="https://api.transitous.org/?stopId=es-Autob%C3%BAs-urbano-de-Santiago-de-Compostela_000409">Transitous</a></h3>
+<p>A free, community-run routing service, with these buses since December 23, 2026. Also in <a href="https://publit.eu">Publit</a> (<a href="https://apps.apple.com/app/id6824481988">iPhone</a>, <a href="https://github.com/elija-7580/Publit/releases/tag/native-latest">Android beta</a>) and <a href="https://transitous.org/">other apps</a>.</p>
+<iframe src="https://api.transitous.org/?stopId=es-Autob%C3%BAs-urbano-de-Santiago-de-Compostela_000409" title="Live departures at Praza de Galicia in Transitous" loading="lazy"></iframe>
+</section>
+<section>
+<h3><a href="parada/">Next buses at your stop</a></h3>
+<p>In large type, for older people. It is <a href="https://github.com/palmentropyc/buses-santiago">Autobús Santiago</a> by palmentropyc, with our predicted times.</p>
+<iframe src="parada/?parada=000409" title="Next buses at Praza de Galicia in large type" loading="lazy"></iframe>
+</section>
+<section>
+<h3><a href="https://viz.rt.gtfs.zone/#scheduled=https%3A%2F%2Fbuses-compostela.github.io%2Fgtfs.zip&amp;rt_vp=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Fvehicle-positions.pb&amp;rt_tu=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Ftrip-updates.pb&amp;cors=s%2Cr">Live map</a></h3>
+<p>The realtime feeds in viz.rt.gtfs.zone, an open source GTFS-Realtime viewer.</p>
+<iframe src="https://viz.rt.gtfs.zone/#scheduled=https%3A%2F%2Fbuses-compostela.github.io%2Fgtfs.zip&amp;rt_vp=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Fvehicle-positions.pb&amp;rt_tu=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Ftrip-updates.pb&amp;cors=s%2Cr" title="Live map of Santiago's urban buses" loading="lazy" allow="fullscreen"></iframe>
+</section>
+</div>
+
 <h2>How good is it?</h2>
 <ul>
 <li><a href="bench/">Prediction benchmark</a>: our predicted times and the STELA Bus app's, against when buses really came</li>
 <li><a href="check/">Route and tracking check</a>: a day of bus positions on the map, line by line</li>
 </ul>
-
-<h2>Now in Transitous</h2>
-<p>Since December 23, 2026, these buses are in <a href="https://transitous.org/">Transitous</a>, a free, community-run routing service for public transport. It plans trips with them and shows realtime departures, for example at <a href="https://api.transitous.org/?stopId=es-Autob%C3%BAs-urbano-de-Santiago-de-Compostela_000409">Praza de Galicia</a>.</p>
-<div class="departures"><iframe src="https://api.transitous.org/?stopId=es-Autob%C3%BAs-urbano-de-Santiago-de-Compostela_000409" title="Live departures at Praza de Galicia in Transitous" loading="lazy"></iframe></div>
-<p>Apps built on Transitous get them too. One is <a href="https://publit.eu">Publit</a>, free and open source, for <a href="https://apps.apple.com/app/id6824481988">iPhone and Apple Watch</a> and <a href="https://github.com/elija-7580/Publit/releases/tag/native-latest">Android (beta)</a>. <a href="https://transitous.org/">More apps</a>.</p>
-
-<h2>Live map</h2>
-<p>The realtime feeds in <a href="https://viz.rt.gtfs.zone/#scheduled=https%3A%2F%2Fbuses-compostela.github.io%2Fgtfs.zip&amp;rt_vp=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Fvehicle-positions.pb&amp;rt_tu=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Ftrip-updates.pb&amp;cors=s%2Cr">viz.rt.gtfs.zone</a>, an open source GTFS-Realtime viewer.</p>
-<iframe src="https://viz.rt.gtfs.zone/#scheduled=https%3A%2F%2Fbuses-compostela.github.io%2Fgtfs.zip&amp;rt_vp=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Fvehicle-positions.pb&amp;rt_tu=https%3A%2F%2Fmanueldeprada.com%2Fstela-gtfs-rt%2Ftrip-updates.pb&amp;cors=s%2Cr" title="Live map of Santiago's urban buses" loading="lazy" allow="fullscreen"></iframe>
 
 <h2>License</h2>
 <p>Data: CC BY-SA 4.0 (<a href="docs/PPT_CON2025000075_castellano.pdf">specification, clause 5.2.1.5</a>). Credit: Concello de Santiago de Compostela, STELA. Code and details: <a href="https://github.com/buses-compostela/buses-compostela.github.io">GitHub</a>.</p>
