@@ -183,7 +183,7 @@ def main():
     index = dict(recording=os.path.basename(a.rec), date=str(day.date()), generated=datetime.now(R.TZ).isoformat(timespec='seconds'),
                  t0=sod(min(r['t'] for r in rows)), t1=sod(max(r['t'] for r in rows)), fixes=len(rows), tracks=0,
                  rules=dict(jump_s=JUMP_S, off_m=OFF_M, end_m=END_M, near_m=NEAR_M, gap_m=GAP_M, gap_n=GAP_N), lines=[], focus=[])
-    order = lambda c: ({'L': 0, 'C': 1}.get(lines[c]['codigoPanel'][0], 2), len(lines[c]['codigoPanel']), lines[c]['codigoPanel'])
+    order = lambda c: ((1 if lines[c]['codigoPanel'][0] == 'C' else 0 if lines[c]['codigoPanel'].strip('L').isdigit() else 2), len(lines[c]['codigoPanel']), lines[c]['codigoPanel'])
     for code in sorted(lines, key=order):
         L = lines[code]
         rs = sorted((r for r in rows if r['line'] == code), key=lambda r: r['t'])
