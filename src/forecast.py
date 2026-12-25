@@ -78,6 +78,27 @@ def forecast(model, bs, now, pretrip=True):
         out[tid] = Forecast(None, nxt, [x - d0 - sched[i] for i, x in enumerate(times)][nxt:], d0)
     return out
 
+# Missing a bus is worse than waiting a minute for it, and a close bus can suddenly be quick. So the trip updates say up to a minute less
+# for buses 2 to 5 min away. Never under 2 min because of this: Transitous reads us 40 to 100 s late and drops a trip whose minute is over.
+EARLY = ((120, 120), (180, 120), (240, 180), (300, 300))       # (s to the predicted pass, s to the published one), linear in between
+
+def early(w):
+    for (a, x), (b, y) in zip(EARLY, EARLY[1:]):
+        if a < w <= b: return x + (y - x) * (w - a) / (b - a)
+    return w
+
+def published(fc, now):
+    """The forecasts as the trip updates give them. Positions (place) and the choice of settings (bench.py) use the forecasts themselves."""
+    out = {}
+    for tid, f in fc.items():
+        delays, last = [], -math.inf
+        for i, late in enumerate(f.delays, f.nxt):
+            s = f.day + R.ST[tid][i][1]; t = s + late
+            last = max(now + early(t - now), min(t, last + 1))         # each stop after the one before
+            delays.append(last - s)
+        out[tid] = f._replace(delays=delays)
+    return out
+
 # Where a bus is now. A moving bus reports every 24 s (median) and at least once a minute, so its last position is 25 s old on average
 # and it stands still in a viewer in between. The shown position moves on along the route so as to pass each stop when the trip update
 # says. On 2026-12-21 and -22 it was 50 m from the real one on average, the last reported one 90 to 100 m.

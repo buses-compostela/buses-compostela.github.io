@@ -46,7 +46,7 @@ svg { display: block; width: 100%; height: auto; }
 <p id="result"></p>
 <p class="note" id="cover"></p>
 <ul>
-<li><span class="key" style="background:var(--new)"></span><b>Our feed</b>: learned times between stops, recent traffic, and time of day</li>
+<li><span class="key" style="background:var(--new)"></span><b>Our feed</b>: learned times between stops, recent traffic, and time of day. For buses 2 to 5 minutes away it says up to a minute less on purpose, because missing a bus is worse than waiting a minute for it</li>
 <li><span class="key" style="background:var(--app)"></span><b>App</b>: the STELA Bus app</li>
 <li><span class="key" style="background:var(--current)"></span><b>Constant delay</b>: the bus keeps the delay it has now</li>
 <li><span class="key" style="background:var(--timetable)"></span><b>Timetable</b>: no realtime data</li>
@@ -65,7 +65,7 @@ svg { display: block; width: 100%; height: auto; }
 <h2>Median error by line</h2>
 <div id="lines" class="scroll"></div>
 <h2>What each part of the method adds</h2>
-<p class="note">The error when one part is taken out. The full method is the first row.</p>
+<p class="note">The error when one part is taken out. The full method is the first row. These figures leave out the minute taken off for close buses.</p>
 <div id="ablations" class="scroll"></div>
 <h2>Stability</h2>
 <p id="jitter"></p>

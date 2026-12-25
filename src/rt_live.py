@@ -6,6 +6,7 @@ bus through the day and scores candidate trips (see tracker.py). The feeds serve
 - VehiclePositions: every tracked bus where it should be now (forecast.place); trip descriptor only when it has an accepted trip.
   vehicle-positions-raw has the last reported positions and times instead.
 - TripUpdates: predicted delay at each remaining stop of the trips with a bus, and of the trips that leave within the hour (forecast.py).
+  Close buses are up to a minute early on purpose (forecast.published).
 Endpoints: /gtfs.zip, /vehicle-positions.{pb,json}, /vehicle-positions-raw.{pb,json}, /trip-updates.{pb,json}, /health
 /arrivals/STOP.json: the trip updates of one stop, for apps that show a board (arrivals()).
 Every ETA_EVERY s a second thread asks the app API for the minutes to the next bus at ETA_STOPS stops (what the app shows) and writes
@@ -125,7 +126,7 @@ def build():
         p.stop_id = R.ST[b.trip][nxt][0]; p.current_stop_sequence = nxt + 1
         if b.status == 'layover': p.current_status = rt.VehiclePosition.STOPPED_AT
         finish(vp, e, at)
-    for tid, f in fc.items():
+    for tid, f in F.published(fc, now).items():
         u = tu.entity.add(id=f'bus-{f.bus.id}' if f.bus else f'trip-{tid}').trip_update
         t = f.bus.fix[0] if f.bus else now
         describe(u.trip, tid, f.day); u.timestamp = int(t)

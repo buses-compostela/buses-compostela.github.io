@@ -10,6 +10,8 @@ The truth never uses the tracker or the predictions: it comes from the recorded 
 1. Riders (the score to improve): the next bus of a line at a stop, for every case with a known answer. Apps read trip updates only,
    so "new_feed" is what they show: our predictions, and the timetable for trips we say nothing about. A source without an answer
    gets an error over 10 minutes, so skipping hard cases does not help.
+   "published_feed" has the same predictions as the trip updates give them, early on purpose when the bus is close (forecast.published).
+   Settings are chosen on new_feed: a deliberate shift must not reward predictions that are late.
 2. Rides: from a bus's position, when it reaches the stops ahead. Travel times alone, no trips involved.
 3. Trips: for buses seen leaving a first stop when only one scheduled departure fits, is that the trip the tracker says?
 4. Causes: which errors come from the travel time of the right bus, and which from another bus.
@@ -198,6 +200,7 @@ def run(day, params=None, since=0, rides=True, until=24, starts=False, **options
                 more = sorted(day.truth.first - want); want |= set(more)
                 queries = queries + [dict(stop=a, line=b, op_min=None, op_time=None, ours_s=None, extra=True) for a, b in more]
             fcs = {'current': F.forecast(None, buses, now), 'new': F.forecast(model, buses, now, **options)}
+            fcs['published'] = F.published(fcs['new'], now)
             pred = {s: next_buses(fc, want, now, day.truth.first) for s, fc in fcs.items()}
             for q in queries:
                 k = (q['stop'], q['line'])
@@ -261,7 +264,7 @@ def stats(rows, src):
     return dict(n=n, answered=100 * len(e) / n, bias=e[len(e) // 2], median=q(n // 2), p90=q(int(.9 * n)), capped=sum(min(x, 600) for x in a) / n,
                 within60=100 * sum(x <= 60 for x in a) / n, over300=100 * sum(x > 300 for x in a) / n, reliable=100 * ok / n)
 
-SCORED = ['app', 'timetable', 'current_feed', 'new_feed', 'new']
+SCORED = ['app', 'timetable', 'current_feed', 'new_feed', 'published_feed', 'new']
 
 def show(title, rows, srcs):
     print(f'{title} ({len(rows)})')
@@ -324,7 +327,7 @@ def report(day, S, X, since=0, starts=()):
     print('SEEN while choosing settings: not evidence that a change works' if day.day in SEEN_DAYS else 'clean day')
     show('Riders, all', S, SCORED)
     for lo, hi in ((0, 5), (5, 10), (10, 20), (20, 60)):
-        show(f'Riders, bus came {lo}-{hi} min later', [r for r in S if (lo * 60 if lo else -1e9) <= r['actual'] < hi * 60], ['app', 'new_feed'])
+        show(f'Riders, bus came {lo}-{hi} min later', [r for r in S if (lo * 60 if lo else -1e9) <= r['actual'] < hi * 60], ['app', 'new_feed', 'published_feed'])
     show('Riders, first stop of a route (departures)', [r for r in S if r['first']], SCORED)
     if starts: show('Every first stop of a route', starts, SCORED[1:])
     for lo, hi in ((1, 2), (3, 5), (6, 10), (11, 20), (21, 99)):

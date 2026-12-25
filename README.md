@@ -12,6 +12,8 @@ Both realtime feeds also exist as `.json`, and `/health` reports status. Buses r
 
 For apps that show one stop, `https://manueldeprada.com/stela-gtfs-rt/arrivals/<stop_id>.json` lists its trip updates, soonest first, with Unix times (`scheduled`, `estimated`). `bus` is false for a trip that has not left and has no bus yet.
 
+Predictions of 2 to 5 min are up to a minute early on purpose (never under 2 min because of this), because missing a bus is worse than waiting a minute for it.
+
 **In Transitous since 2026-12-23.** [Transitous](https://transitous.org/), a community-run routing service, imports the GTFS nightly and uses the trip updates (not the vehicle positions). Apps built on it, such as [Publit](https://publit.eu), can show these buses with realtime departures.
 
 **Next buses at your stop:** [parada](https://buses-compostela.github.io/parada/), in large type. It is [Autobús Santiago](https://github.com/palmentropyc/buses-santiago) by palmentropyc (MIT), reading our trip updates (`web/build.sh`).

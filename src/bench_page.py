@@ -13,7 +13,7 @@ HORIZON = [(0, 2), (2, 5), (5, 10), (10, 15), (15, 20), (20, 30), (30, 60)]
 AHEAD = [(1, 2), (3, 5), (6, 10), (11, 15), (16, 20), (21, 30), (31, 99)]
 
 # riders see the timetable for trips without prediction, so the page shows the *_feed scores under the short names
-FEED = {'current': 'current_feed', 'new': 'new_feed'}
+FEED = {'current': 'current_feed', 'new': 'published_feed'}
 def st(rows, srcs, feed=True): return {s: B.stats(rows, FEED.get(s, s) if feed else s) for s in srcs}
 
 def day_data(spec):
