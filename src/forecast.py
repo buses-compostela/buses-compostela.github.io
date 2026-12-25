@@ -2,7 +2,8 @@
 same code.
 
 - A trip with a bus: predict.py from the bus's position. Without a model the tracker's delay is repeated.
-- A trip without a bus yet, leaving within HORIZON: it leaves on time plus the usual start delay, or about now when that has passed.
+- A trip without a bus yet, leaving within HORIZON: it leaves on time plus the usual start delay, or about now when that has passed
+  (in ABSENT s when no bus of the line is near the first stop).
   GRACE s after the timetable its first stop goes back to the timetable, and LINGER s after it the other stops do.
 
 Tried on 2026-12-21 and -22 without a measurable gain: bounding a departure by the arrival of the bus expected to make it."""
@@ -13,6 +14,8 @@ import rt_server as R, shapes as SH, tracker as T
 STALE = 180          # s without a new position: no longer a running bus
 HORIZON = 3600       # s
 GRACE = 600          # s: 90% of the departures seen left within 4 to 8 min (dep_check.py). Longer keeps saying "now" at first stops
+ABSENT = 180         # s: with no bus of the line near its first stop, a trip leaves no sooner than this from now
+NEAR = 150           # m
 LINGER = 1200        # s: later stops keep an overdue trip until then (fixed 2026-12-22, judged on 2026-12-23)
 
 Bus = collections.namedtuple('Bus', 'id line tray fix trip delay status prog hdg')      # fix: (t, lat, lon, km/h); trip may be None
@@ -41,6 +44,11 @@ def running_delays(model, b, now):
     nxt, times = model.times([s for s, _ in R.ST[b.trip]], P, sched, b.prog, b.fix[0], d0, b.delay, b.status == 'layover', now)
     return nxt, [t - d0 - sched[nxt + j] for j, t in enumerate(times)]
 
+def standing(bs, tid, now):
+    """Is a bus of the line near the trip's first stop? Positions up to LINGER s old count: a parked bus reports less often."""
+    line, tray = tid.split('_')[:2]; x, y = T.xy(*SH.shape(tray)[0][0])
+    return any(b.line == line and now - b.fix[0] < LINGER and math.dist(T.xy(b.fix[1], b.fix[2]), (x, y)) < NEAR for b in bs)
+
 _days = {}
 def departures(now):
     """[(departure, trip, midnight of its service day)] of the service days within reach: two around midnight."""
@@ -64,7 +72,8 @@ def forecast(model, bs, now, pretrip=True):
     for t, tid, d0 in departures(now):
         if tid in out or tid in left or not now - LINGER <= t <= now + HORIZON: continue
         P, sched = T.trip_prog(tid)
-        _, times = model.times([s for s, _ in R.ST[tid]], P, sched, 0.0, now, d0, 0.0, True, now)
+        _, times = model.times([s for s, _ in R.ST[tid]], P, sched, 0.0, now, d0, 0.0, True, now,
+                               ABSENT if t < now + ABSENT and not standing(bs, tid, now) else None)
         nxt = int(t < now - GRACE)       # long overdue: the first stop goes back to the timetable
         out[tid] = Forecast(None, nxt, [x - d0 - sched[i] for i, x in enumerate(times)][nxt:], d0)
     return out

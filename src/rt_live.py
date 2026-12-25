@@ -131,6 +131,7 @@ def build():
         for i, late in enumerate(f.delays, f.nxt):
             x = u.stop_time_update.add(stop_sequence=i + 1, stop_id=R.ST[tid][i][0])
             x.arrival.delay = x.departure.delay = int(late)
+            x.arrival.time = x.departure.time = int(f.day) + R.ST[tid][i][1] + int(late)     # MOTIS cuts a delay twice, a time once
         upcoming += f.bus is None
     for k in SHOWN.keys() - {b.id for b in bs}: del SHOWN[k]
     return vp, raw, tu, dict(active=active, matched=matched, layover=layover, relaxed=relaxed, upcoming=upcoming)

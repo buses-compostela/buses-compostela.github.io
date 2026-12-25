@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check a built zip against data/: on every date of the feed, every line runs exactly the services of the API timetable for
-that date, less duplicates (services.trips_of; on holidays, when gtfs_parts/calendar/holidays.json applies, the timetable of a Sunday). Prints the days without
+that date, less duplicates, as services.runs() reads it (night buses, holidays, and days cut short). Prints the days without
 service by (line, weekday). Usage: check_calendar.py [feed.zip] (default out/gtfs.zip). Exit status 1 on any mismatch."""
 import collections, csv, io, os, sys, zipfile
 from datetime import date, timedelta
@@ -20,11 +20,7 @@ by_service = collections.defaultdict(list)
 for t in rd('trips.txt'): by_service[t['service_id']].append((t['route_id'], t['trip_id'].split('_')[2]))
 fi = rd('feed_info.txt')[0]; iso = lambda s: f'{s[:4]}-{s[4:6]}-{s[6:]}'
 start, end = iso(fi['feed_start_date']), iso(fi['feed_end_date'])
-hol = SV.holidays(); eff = SV.effective(store.sigs(), start, end, hol)
-sids = {}
-def expected(l, s):
-    if (l, s) not in sids: sids[(l, s)] = set(SV.trips_of(l, s))
-    return sids[(l, s)]
+hol = SV.holidays(); eff = SV.runs(store.sigs(), start, end, hol)
 bad, gaps, n = [], collections.Counter(), 0
 d = date.fromisoformat(start)
 while d.isoformat() <= end:
@@ -33,7 +29,7 @@ while d.isoformat() <= end:
         if active(s, ds, d.weekday()):
             for l, sid in ts: got[l].add(sid)
     for l in eff:
-        n += 1; want = expected(l, eff[l].get(d.isoformat(), 'none'))
+        n += 1; want = eff[l].get(d.isoformat(), set())
         if got[l] != want: bad.append((d.isoformat(), l, len(want - got[l]), len(got[l] - want)))
         if not want: gaps[(l[-2:], DAYS[d.weekday()][:3])] += 1
     d += timedelta(1)

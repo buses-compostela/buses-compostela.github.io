@@ -9,13 +9,13 @@ A segment is a pair of consecutive stops, shared by every line that runs it. Its
 prior is the mean of the timetable's time for the segment and a + b * length fitted on the history (only the latter when the
 timetable puts both stops in one minute), and city is the ratio of
 observed to expected time over all segments in the last `window` s (traffic everywhere). hour is the usual ratio at that time of day,
-from earlier days of the same kind (Monday to Friday, Saturday, Sunday), 1 without any: see Model.hour(). At 06:50 buses take 20% less
+from earlier days of the same kind (Monday to Friday, Saturday, Sunday and holidays), 1 without any: see Model.hour(). At 06:50 buses take 20% less
 time than usual, and before the first runs of the day nothing else says so. A bus on the road arrives at a stop after
 the sum of T ahead of it; the published time is alpha times that plus (1 - alpha) times the timetable plus the current delay. A bus
 waiting at its first stop leaves at max(departure + late, now + ready). Durations only come from fixes already received.
 
 Model: add fixes with fix() in the order they arrive, ask times() for a trip. State is bounded: HISTORY durations per segment."""
-import bisect, collections, json, math, statistics
+import bisect, collections, json, math, os, statistics
 from datetime import datetime
 from arrivals import TZ, Chainer, passes, ts
 
@@ -24,7 +24,16 @@ P = dict(k=8, k_live=2, window=3600, beta=1.0, alpha=1.0, prior='mix', late=30, 
 HISTORY = 300
 SLOT = 1800          # s, for the time of day
 
-def kind(d): return max(0, d.weekday() - 4)      # 0 Monday to Friday, 1 Saturday, 2 Sunday
+def holidays():
+    """Dates of gtfs_parts/calendar/holidays.json; on the server the file is next to the code."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for f in (f'{here}/holidays.json', f'{here}/../gtfs_parts/calendar/holidays.json'):
+        if os.path.exists(f):
+            with open(f, encoding='utf-8') as fh: return set(json.load(fh)['dates'])
+    return set()
+
+HOLIDAYS = holidays()
+def kind(d): return 2 if d.date().isoformat() in HOLIDAYS else max(0, d.weekday() - 4)      # 0 Monday to Friday, 1 Saturday, 2 Sunday or holiday
 
 class Model:
     def __init__(self, shapes, stops, params=None):
@@ -141,15 +150,16 @@ class Model:
             self._city = min(1.4, max(0.7, sum(d for _, d, _ in q) / max(1.0, sum(e for _, _, e in q))))
         return self._city
 
-    def times(self, stops, progress, sched, prog, t_fix, midnight, delay, waiting, now):
+    def times(self, stops, progress, sched, prog, t_fix, midnight, delay, waiting, now, ready=None):
         """Predicted POSIX time at each stop from index nxt on. stops: ids; progress: m along the shape; sched: timetable seconds
-        after midnight; prog: the bus's progress at t_fix; delay: the tracker's delay. Returns (nxt, [times])."""
+        after midnight; prog: the bus's progress at t_fix; delay: the tracker's delay; ready:
+        s until a waiting bus can leave, P['ready'] by default. Returns (nxt, [times])."""
         p = self.p
         waiting = waiting or prog < progress[0] + 40
         nxt = 0 if waiting else next((i for i, m in enumerate(progress) if m >= prog - 30), len(progress) - 1)
         out = []
         if waiting:
-            t = max(midnight + sched[0] + p['late'], now + p['ready'])
+            t = max(midnight + sched[0] + p['late'], now + (p['ready'] if ready is None else ready))
             out.append(t)
             for i in range(1, len(stops)):
                 t += self.duration((stops[i - 1], stops[i]), progress[i] - progress[i - 1], sched[i] - sched[i - 1], now, at=t)

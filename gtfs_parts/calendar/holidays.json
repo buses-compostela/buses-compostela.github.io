@@ -1,11 +1,12 @@
 {
-  "apply": false,
-  "note": "Public holidays in Santiago de Compostela. With apply true, every line runs on these dates the timetable of a Sunday (services.py), as the contract groups holidays with Sundays ('Domingos e festivos', PPT CON2025000075 p. 58) while the API returns the weekday timetable. Turn on only after the buses observed on a holiday confirm it (src/holiday_check.py).",
+  "apply": true,
+  "note": "Public holidays in Santiago de Compostela. With apply true, every line runs on these dates the timetable of a Sunday (services.py), while the API returns the weekday one. Basis: the contract groups holidays with Sundays (PPT CON2025000075 p. 58), and the operator's notice of 2026-12-23 lists for Dec 25 and Jan 1 first departures of the Sunday timetable and none for the lines without Sunday service.",
   "sources": {
     "national 2026": "https://www.boe.es/diario_boe/txt.php?id=BOE-A-2025-21667",
     "national 2027": "https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-21254",
     "Galicia 2027": "https://www.xunta.gal/dog/Publicados/2026/20260702/AnuncioG0767-250626-0001_gl.html",
-    "Santiago 2027": "https://www.xunta.gal/dog/Publicados/2026/20261026/AnuncioG0767-161026-0001_gl.html"
+    "Santiago 2027": "https://www.xunta.gal/dog/Publicados/2026/20261026/AnuncioG0767-161026-0001_gl.html",
+    "special": "https://bus.stela.gal/horarios-especiais-do-bus-urbano-os-dias-24-25-e-31-de-decembro-e-1-de-xaneiro/"
   },
   "dates": {
     "2026-12-25": "Natividade do Señor",
@@ -23,5 +24,98 @@
     "2027-12-06": "Día da Constitución",
     "2027-12-08": "Inmaculada Concepción",
     "2027-12-25": "Natividade do Señor"
+  },
+  "special": {
+    "note": "Dates with an early end or a late start: last or first departure per line and direction_id (0, 1; loop lines have only 0). Lines not listed keep their timetable. night: lines with night service after an early end, from that time; without it there is none.",
+    "2026-12-24": {
+      "last": {
+        "000001": ["21:00", "21:00"],
+        "000002": ["21:13", "21:02"],
+        "000003": ["20:45", "21:00"],
+        "000004": ["20:30", "21:00"],
+        "000005": ["21:00", "21:00"],
+        "000006": ["21:00", "21:00"],
+        "000007": ["21:00", "21:00"],
+        "000008": ["21:00", "20:45"],
+        "000009": ["20:00", "20:30"],
+        "000010": ["21:00", "21:00"],
+        "000021": ["21:09"],
+        "000022": ["20:40"],
+        "000023": ["21:00"],
+        "000024": ["21:10"],
+        "000025": ["20:30"],
+        "000026": ["20:45"],
+        "000031": ["20:15", "19:30"],
+        "000035": ["19:50", "20:20"],
+        "000038": ["20:10", "20:25"]
+      }
+    },
+    "2026-12-25": {
+      "first": {
+        "000001": ["10:00", "10:00"],
+        "000002": ["09:51", "10:02"],
+        "000003": ["10:00", "10:00"],
+        "000004": ["09:00", "09:30"],
+        "000005": ["10:00", "10:00"],
+        "000006": ["10:00", "10:00"],
+        "000007": ["10:30", "10:00"],
+        "000008": ["09:30", "10:15"],
+        "000009": ["10:00", "10:30"],
+        "000010": ["10:30", "10:30"],
+        "000021": ["10:00"],
+        "000022": ["10:00"],
+        "000023": ["10:00"],
+        "000024": ["10:30"],
+        "000025": ["10:00"],
+        "000026": ["10:30"]
+      }
+    },
+    "2026-12-31": {
+      "last": {
+        "000001": ["21:00", "21:00"],
+        "000002": ["21:13", "21:02"],
+        "000003": ["20:45", "21:00"],
+        "000004": ["20:30", "21:00"],
+        "000005": ["21:00", "21:00"],
+        "000006": ["21:00", "21:00"],
+        "000007": ["21:00", "21:00"],
+        "000008": ["21:00", "20:45"],
+        "000009": ["20:00", "20:30"],
+        "000010": ["21:00", "21:00"],
+        "000021": ["21:09"],
+        "000022": ["20:40"],
+        "000023": ["21:00"],
+        "000024": ["21:10"],
+        "000025": ["20:30"],
+        "000026": ["20:45"],
+        "000031": ["20:15", "19:30"],
+        "000035": ["19:50", "20:20"],
+        "000038": ["20:10", "20:25"]
+      },
+      "night": {
+        "000022": "01:30",
+        "000024": "01:00"
+      }
+    },
+    "2027-01-01": {
+      "first": {
+        "000001": ["10:00", "10:00"],
+        "000002": ["09:51", "10:02"],
+        "000003": ["10:00", "10:00"],
+        "000004": ["09:00", "09:30"],
+        "000005": ["10:00", "10:00"],
+        "000006": ["10:00", "10:00"],
+        "000007": ["10:30", "10:00"],
+        "000008": ["09:30", "10:15"],
+        "000009": ["10:00", "10:30"],
+        "000010": ["10:30", "10:30"],
+        "000021": ["10:00"],
+        "000022": ["10:00"],
+        "000023": ["10:00"],
+        "000024": ["10:30"],
+        "000025": ["10:00"],
+        "000026": ["10:30"]
+      }
+    }
   }
 }
