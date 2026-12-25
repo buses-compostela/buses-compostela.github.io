@@ -204,7 +204,7 @@ def run(day, params=None, since=0, rides=True, until=24, starts=False, **options
                 a = day.truth.next(k, now)
                 if a is None: continue
                 r = dict(now=now, stop=k[0], line=k[1], actual=a - now, first=k in day.truth.first, extra='extra' in q, timetable=timetable(k, now), logged=q['ours_s'],
-                         app=None if q['op_min'] is None else ts(q['op_time'] or q['t']) + 60 * q['op_min'] - now)
+                         app=None if q['op_min'] is None else 60 * q['op_min'])      # as read when asked; op_time is older (22 s, median)
                 for s, fc in fcs.items():
                     r[s] = pred[s][k][0] if k in pred[s] else None
                     both = [x for x in (r[s], timetable(k, now, fc)) if x is not None]

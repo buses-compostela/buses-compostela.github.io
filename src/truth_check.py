@@ -3,7 +3,7 @@
 buses. The app counts a bus in when its countdown is at 1 min or less and then jumps up by 3 min or more. Prints how many of those
 arrivals have a pass in the truth, the same with the arrivals moved by 7 min (what chance gives), and how many scored cases have such
 an arrival more than 4 min before the answer (a bus the truth may have missed; the app also counts in buses that were not there).
-On 2026-12-22 to -24: 94 to 95% within 90 s, by chance 2 to 3%; about 1% of cases.
+On 2026-12-22 to -24: 94 to 96% within 90 s, by chance 2 to 3%; about 1% of cases.
 Usage: STELA_HOME=home truth_check.py DATE ..."""
 import bisect, collections, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -14,7 +14,7 @@ def app_arrivals(day):
     """{(stop, line): [time]}"""
     log, out = collections.defaultdict(list), collections.defaultdict(list)
     for p in B.rows('eta', day):
-        if p['op_min'] is not None: log[(p['stop'], p['line'])].append((ts(p['t']), ts(p['op_time'] or p['t']) + 60 * p['op_min'], p['op_min']))
+        if p['op_min'] is not None: log[(p['stop'], p['line'])].append((ts(p['t']), ts(p['t']) + 60 * p['op_min'], p['op_min']))
     for k, v in log.items():
         v.sort()
         for a, b in zip(v, v[1:]):

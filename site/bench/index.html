@@ -82,8 +82,9 @@ svg { display: block; width: 100%; height: auto; }
 <li><b>Real times</b> come from recorded bus positions: when a bus passes the stop, or leaves it at the start of a route.</li>
 <li><b>No peeking:</b> each prediction uses only positions received before it.</li>
 <li><b>No answer counts as wrong.</b> When our feed has no prediction, the timetable counts, because that is what apps show.</li>
-<li><b>Left out:</b> cases where a bus may have passed without being seen, so the real time is unknown, and cases where a bus passes within 30 s of the question. The first kind is about 40% of all cases and harder to predict: with the arrivals that the app counts down to as the real times, our error is 16 to 32% higher there than in the other cases, and the app's 6 to 15% higher.</li>
-<li><b>Check:</b> of the arrivals the app counts down to, where our recordings are complete, 94 to 95% match a real time within 90 s. By chance it would be 2 to 3%.</li>
+<li><b>Left out:</b> cases where a bus may have passed without being seen, so the real time is unknown, and cases where a bus passes within 30 s of the question. The first kind is about 40% of all cases and harder to predict: with the arrivals that the app counts down to as the real times, our error is 11 to 22% higher there than in the other cases, and the app's about the same.</li>
+<li><b>The app's minutes</b> count from the moment of asking, as a rider reads them. Until Dec 25 this page counted from the slightly older time in the app's data, which made the app's error about 11 s too high.</li>
+<li><b>Check:</b> of the arrivals the app counts down to, where our recordings are complete, 94 to 96% match a real time within 90 s. By chance it would be 2 to 3%.</li>
 <li><b>Accurate (Caltrans)</b> allows more error the farther away the bus is: −60 ln(t + 1.3) ≤ actual − predicted ≤ 60 ln(t + 1.5) seconds, with t the predicted minutes to arrival.</li>
 </ul>
 

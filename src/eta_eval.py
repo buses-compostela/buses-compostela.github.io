@@ -45,7 +45,7 @@ def main():
             for k in asked:        # also the ones the log lacks because neither source had an answer
                 a, p = next_pass(times.get(k, []), hidden.get(k, []), t, end), got.get(k, dict(op_min=None, ours_s=None))
                 if a is None: continue
-                rows.append(dict(actual=a - t, app=None if p['op_min'] is None else ts(p['op_time'] or p['t']) + 60 * p['op_min'] - t,
+                rows.append(dict(actual=a - t, app=None if p['op_min'] is None else 60 * p['op_min'],
                                  ours=p['ours_s']))
         print(f'\n== {day}')
         gaps = sorted(x[1] for v in arr.values() for x in v)

@@ -51,6 +51,7 @@ python src/qa.py out/gtfs.zip --validator gtfs-validator-cli.jar --gtfsclean gtf
 python src/rt_live.py 8090      # realtime server, polls every 5 s
 python src/check_rt.py          # live feeds against the published zip and against each other
 python src/holiday_check.py rec/vehicles-2026-12-25.jsonl   # which timetable the buses ran
+python src/holiday_log.py 2026-12-25                       # API, feed, recorded buses, and the official app on a special day
 python src/bench.py prepare 2026-12-22 --history 2026-12-21 && python src/bench.py run 2026-12-22   # predictions and trips, scored
 python src/place_eval.py 2026-12-22 8 9.5 2026-12-21         # published bus positions against the real ones
 python src/eta_eval.py 2026-12-22                             # app and live predictions against passes
