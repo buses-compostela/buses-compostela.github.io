@@ -10,6 +10,8 @@ Unofficial GTFS and GTFS-Realtime for STELA, the urban bus network of Santiago d
 
 Both realtime feeds also exist as `.json`, and `/health` reports status. Buses report every 24 s (median), so vehicle positions are estimates of where each bus is now along its route. `vehicle-positions-raw.pb` has the last reported positions.
 
+For apps that show one stop, `https://manueldeprada.com/stela-gtfs-rt/arrivals/<stop_id>.json` lists its trip updates, soonest first, with Unix times (`scheduled`, `estimated`). `bus` is false for a trip that has not left and has no bus yet.
+
 **In Transitous since 2026-12-23.** [Transitous](https://transitous.org/), a community-run routing service, imports the GTFS nightly and uses the trip updates (not the vehicle positions). Apps built on it, such as [Publit](https://publit.eu), can show these buses with realtime departures.
 
 **Next buses at your stop:** [parada](https://buses-compostela.github.io/parada/), in large type. It is [Autobús Santiago](https://github.com/palmentropyc/buses-santiago) by palmentropyc (MIT), reading our trip updates (`web/build.sh`).

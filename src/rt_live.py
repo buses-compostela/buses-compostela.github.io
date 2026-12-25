@@ -7,11 +7,12 @@ bus through the day and scores candidate trips (see tracker.py). The feeds serve
   vehicle-positions-raw has the last reported positions and times instead.
 - TripUpdates: predicted delay at each remaining stop of the trips with a bus, and of the trips that leave within the hour (forecast.py).
 Endpoints: /gtfs.zip, /vehicle-positions.{pb,json}, /vehicle-positions-raw.{pb,json}, /trip-updates.{pb,json}, /health
+/arrivals/STOP.json: the trip updates of one stop, for apps that show a board (arrivals()).
 Every ETA_EVERY s a second thread asks the app API for the minutes to the next bus at ETA_STOPS stops (what the app shows) and writes
 them, with this server's own prediction for the same stop and line, to rec/eta-<date>.jsonl (scored later by eta_eval.py).
 Run: python rt_live.py [port]
 """
-import glob, gzip, json, os, pickle, signal, sys, threading, time, urllib.request, zipfile
+import csv, glob, gzip, io, json, os, pickle, signal, sys, threading, time, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import api as A, forecast as F, rt_server as R, tracker as T, predict as P
 from arrivals import load_feed
@@ -136,6 +137,22 @@ def build():
     for k in SHOWN.keys() - {b.id for b in bs}: del SHOWN[k]
     return vp, raw, tu, dict(active=active, matched=matched, layover=layover, relaxed=relaxed, upcoming=upcoming)
 
+def line_names():
+    with zipfile.ZipFile(R.ZIP).open('routes.txt') as fh:
+        return {r['route_id']: r['route_short_name'] for r in csv.DictReader(io.TextIOWrapper(fh, encoding='utf-8'))}
+
+def arrivals(tu, names):
+    """stop -> its predicted passes in the trip updates tu, soonest first. Times are Unix seconds; `bus` is false for a trip that has not
+    left and has no bus yet. A loop line can pass a stop twice on one trip: `scheduled` tells the passes apart."""
+    out = {st: [] for st in R.STOPS}
+    for e in tu.entity:
+        u = e.trip_update; tid = u.trip.trip_id
+        for x in u.stop_time_update:
+            out[x.stop_id].append({'trip_id': tid, 'start_date': u.trip.start_date, 'line': names[u.trip.route_id], 'headsign': R.TRIPS[tid]['trip_headsign'],
+                                   'scheduled': x.departure.time - x.departure.delay, 'estimated': x.departure.time, 'bus': e.id.startswith('bus-')})
+    for v in out.values(): v.sort(key=lambda a: a['estimated'])
+    return out
+
 ETA_STOPS, ETA_EVERY = 50, 60
 
 def eta_stops():
@@ -193,8 +210,15 @@ def build_cached(ttl=2.0):
     """Build the feeds at most once per `ttl` seconds, whatever the number of readers."""
     with BUILDING:
         now = time.time()
-        if _BUILD['v'] is None or now - _BUILD['t'] > ttl: _BUILD['v'] = build(); _BUILD['t'] = now
+        if _BUILD['v'] is None or now - _BUILD['t'] > ttl: _BUILD['v'] = build(); _BUILD['t'] = now; _BUILD['stops'] = None
         return _BUILD['v']
+
+def arrivals_cached():
+    tu = build_cached()[2]
+    with BUILDING:
+        if 'names' not in _BUILD: _BUILD['names'] = line_names()
+        if _BUILD['stops'] is None: _BUILD['stops'] = arrivals(tu, _BUILD['names'])
+        return _BUILD['stops']
 
 class H(BaseHTTPRequestHandler):
     def do_HEAD(self): self._serve(True)
@@ -208,6 +232,8 @@ class H(BaseHTTPRequestHandler):
             vp, raw, tu, _ = build_cached(); msg = tu if path.startswith('/trip') else raw if '-raw' in path else vp
             if path.endswith('.pb'): body, ct = msg.SerializeToString(), 'application/x-protobuf'
             else: body, ct = json.dumps(MessageToDict(msg), indent=1).encode(), 'application/json'
+        elif path.startswith('/arrivals/') and path.endswith('.json') and path[10:-5] in R.STOPS:
+            body, ct = json.dumps(arrivals_cached()[path[10:-5]], ensure_ascii=False).encode(), 'application/json; charset=utf-8'
         else: self.send_error(404); return
         self.send_response(200); self.send_header('Content-Type', ct); self.send_header('Content-Length', str(len(body))); self.send_header('Cache-Control', 'no-cache'); self.end_headers()
         if not head: self.wfile.write(body)

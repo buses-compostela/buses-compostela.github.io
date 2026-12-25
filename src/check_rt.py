@@ -4,9 +4,10 @@
 - Vehicle positions and trip updates: a vehicle on a trip has an update with the same entity id, route and start date, and the other
   way around (an update without a vehicle is a trip that has not left, id trip-...); the vehicle is near the stretch of route before its
   next stop; and the update does not put that stop in the past, or an earlier one in the future, by more than SLACK s.
+- Arrivals by stop: at ten stops, the same trips and scheduled times as the zip, and the trip updates' times.
 Usage: check_rt.py [zip_url_or_path] [folder_url_of_the_feeds] [polls, 5 s apart, default 6]. Exit code 1 if ids, stops or pairs do not
 match. The other lines are shares to compare over time: a bus on a diversion or without a recent position can miss them."""
-import sys, io, csv, math, time, zipfile, collections, urllib.request
+import sys, io, csv, json, math, time, zipfile, collections, urllib.request
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from google.transit import gtfs_realtime_pb2 as rt
@@ -69,6 +70,19 @@ for i in range(polls):
         if off(t, k, v.position) > NEAR: wrong[f'share: over {NEAR} m from the route before its next stop'][t] += 1
         if k < max(seq[t]) and at.get(k, 0) < -SLACK: wrong['share: next stop already passed in the update'][t] += 1
         if max((s for q, s in at.items() if q < k), default=0) > SLACK: wrong['share: passed a stop still ahead in the update'][t] += 1
+due = collections.defaultdict(dict)        # the last trip updates by stop, to compare arrivals/STOP.json with
+for t, e in upd.items():
+    day = datetime.strptime(e.trip_update.trip.start_date, '%Y%m%d').replace(tzinfo=ZoneInfo('Europe/Madrid')).timestamp()
+    for u in e.trip_update.stop_time_update:
+        if t in seq: due[u.stop_id][(t, int(day + seq[t][u.stop_sequence][1]))] = u.departure.time
+for st in sorted(due, key=lambda s: -len(due[s]))[:10]:
+    for a in json.loads(get(f'{base}/arrivals/{st}.json')):
+        n['arrivals'] += 1; k = (a['trip_id'], a['scheduled'])
+        if k not in due[st]: n['arrivals new since'] += 1
+        elif abs(a['estimated'] - due[st][k]) > SLACK: wrong['arrival time not the one of the trip update'][a['trip_id']] += 1
+if n['arrivals new since'] > n['arrivals'] / 10: wrong['arrivals not in the trip updates']['?'] += n['arrivals new since']
+if due and not n['arrivals']: wrong['no arrivals at stops with trip updates']['?'] += 1
+print(f"{n['arrivals']} arrivals at ten stops, {n['arrivals new since']} not in the trip updates read before them")
 print(f"{polls} polls: {n['updates']} trip updates, {n['stop updates']} stop updates, {n['vehicles']} vehicles, {n['pairs']} on a trip")
 for w in sorted(wrong): print(f"  {w}: {sum(wrong[w].values())} ({100 * sum(wrong[w].values()) / max(1, n['pairs']):.1f}% of pairs)  {', '.join(t for t, _ in wrong[w].most_common(6))}")
 hard = [w for w in wrong if not w.startswith('share')]
