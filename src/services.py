@@ -30,7 +30,8 @@ def is_night(start): return start < '05:30'
 def runs(sigs, start, end, hol=None):
     """line -> {date: set of service ids that leave on it} for start..end (ISO dates). The API lists a departure after midnight under
     the evening before it: night buses listed Wednesday to Saturday run in the small hours of Thursday to Sunday (seen 2026-12-23 and
-    -24). With hol['apply'], holidays run the timetable of a Sunday, with their own night buses, and hol['special'] cuts days short."""
+    -24). With hol['apply'], holidays run the timetable of a Sunday, without night buses after them
+    (none ran in the small hours of 2026-12-26), and hol['special'] cuts days short."""
     from build_gtfs import directions
     end = min(end, max(d for m in sigs.values() for d in m))
     on = bool(hol and hol.get('apply')); dates = hol['dates'] if on else {}; special = hol.get('special', {}) if on else {}
@@ -48,18 +49,16 @@ def runs(sigs, start, end, hol=None):
                 ref = (dd + timedelta(6 - dd.weekday())).isoformat()
                 by_day = m[ref] if ref in m else m.get((dd - timedelta(dd.weekday() + 1)).isoformat(), 'none')
             sp = special.get(d, {})
-            for which, night in ((by_day, False), (sig, True)):
-                if which not in info:
-                    kept = set(trips_of(l, which))
-                    info[which] = [x for x in store.services_of(store.timetable(l, which)) if x[0] in kept] if kept else []
-                for sid, tray, at in info[which]:
-                    if is_night(at) != night: continue
-                    if night:
-                        if 'last' not in sp or at >= sp.get('night', {}).get(l, '99'): add(l, after, sid)
-                        continue
-                    way = dirs.get(tray, 0)
-                    if l in sp.get('last', {}) and at > sp['last'][l][way] or l in sp.get('first', {}) and at < sp['first'][l][way]: continue
-                    add(l, d, sid)
+            if by_day not in info:
+                kept = set(trips_of(l, by_day))
+                info[by_day] = [x for x in store.services_of(store.timetable(l, by_day)) if x[0] in kept] if kept else []
+            for sid, tray, at in info[by_day]:
+                if is_night(at):
+                    if 'last' not in sp or at >= sp.get('night', {}).get(l, '99'): add(l, after, sid)
+                    continue
+                way = dirs.get(tray, 0)
+                if l in sp.get('last', {}) and at > sp['last'][l][way] or l in sp.get('first', {}) and at < sp['first'][l][way]: continue
+                add(l, d, sid)
     return out
 
 def encode(ds):
