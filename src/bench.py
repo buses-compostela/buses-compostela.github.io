@@ -22,7 +22,7 @@ import bisect, collections, concurrent.futures, gzip, json, math, os, pickle, ra
 from datetime import datetime, timedelta
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from home import HOME
-from arrivals import ts, route_stops, chains, arrivals, passes, run_passes, unseen, next_pass
+from arrivals import ts, route_stops, chains, strays, arrivals, passes, run_passes, unseen, next_pass
 import forecast as F, predict as P, gtfs as R, shapes as SH, tracker as T
 from forecast import midnight
 
@@ -93,13 +93,14 @@ def prepare(day, history):
 class Truth:
     """What the buses of a day did, from all its fixes (only used for scoring)."""
     def __init__(self, day):
-        self.runs = [(key, c) for key, cs in chains(rows('vehicles', day)).items() for c in cs]
+        fixes = rows('vehicles', day)
+        self.runs = [(key, c) for key, cs in chains(fixes).items() for c in cs]
         by_key = collections.defaultdict(list)
         for key, c in self.runs: by_key[key].append(c)
         self.first = {(S[0][0], k[0]) for k, S in STOPS.items()}
         # where routes start, riders wait for departures: arrivals of buses ending there do not count
         self.times = {k: [t for t, _, dep, last in v if not (k in self.first and last)] for k, v in arrivals(by_key, STOPS).items()}
-        self.unseen = unseen(by_key, STOPS)
+        self.unseen = unseen(by_key, STOPS, strays(fixes))
         self.end = max(c[-1][0] for _, c in self.runs)
         self.at, self.passes, self.trip = {}, collections.defaultdict(list), {}
         for n, (key, c) in enumerate(self.runs):

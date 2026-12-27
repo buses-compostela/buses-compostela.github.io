@@ -17,6 +17,7 @@ TZ = G.TZ
 OFF = 40          # m from the shape
 MAX_GAP = 180     # s between chained fixes
 VMAX = 25         # m/s
+HEADING = 45      # degrees between the heading of a moving bus and the shape where it is
 JOIN_GAP = 600    # s without a usable position after which two pieces are not joined into one run
 BACK = 300        # m a run may seem to go back where two pieces join
 EDGE = 60         # m: chain ends this close to a stop count as passing it
@@ -42,14 +43,17 @@ class Chainer:
         self.live = collections.defaultdict(list)
         self.recent = collections.defaultdict(collections.deque)     # line -> (t, x, y, speed) of the last MAX_GAP s
 
-    def add(self, line, tray, t, lat, lon, spd_kmh):
-        """Returns (chain, extended): the chain the fix went to, and whether it has an earlier fix. (None, False) if off the shape."""
+    def add(self, line, tray, t, lat, lon, spd_kmh, hdg=None):
+        """Returns (chain, extended): the chain the fix went to, and whether it has an earlier fix. (None, False) if off the shape.
+        With hdg, a moving bus is only where the shape runs the way it is heading (anywhere if it does so nowhere)."""
         if SH.shape(tray) is None: return None, False
         (x, y), spd = SH.xy(lat, lon), (spd_kmh or 0) / 3.6
         seen = self.recent[line]
         while seen and t - seen[0][0] > MAX_GAP: seen.popleft()
         stood = list(seen); seen.append((t, x, y, spd))
-        cand = [m for _, m, _ in SH.visits(tray, x, y, OFF)]
+        vis = SH.visits(tray, x, y, OFF)
+        if spd and hdg is not None: vis = [v for v in vis if along(tray, v[2], hdg)] or vis
+        cand = [m for _, m, _ in vis]
         if not cand: return None, False
         live = self.live[(line, tray)] = [c for c in self.live[(line, tray)] if t - c[-1][0] <= MAX_GAP]
         best = None
@@ -71,16 +75,58 @@ class Chainer:
                     live[-1].insert(0, (t1, m0, v1, x1, y1)); return live[-1], True
         return live[-1], False
 
-def chains(rows):
-    """rows: recorded fixes. Returns {(line, tray): [chain, ...]}."""
-    ch, out, seen, known = Chainer(), collections.defaultdict(list), set(), set()
+def along(tray, seg, hdg):
+    """Does the shape run the way hdg at its segment seg?"""
+    return abs((hdg - SH.bearing(tray, seg) + 180) % 360 - 180) <= HEADING
+
+def fixes(rows):
+    """Recorded fixes in the order of their time, each once."""
+    seen = set()
     for r in sorted(rows, key=lambda r: r['pos_time']):
         k = (r['line'], r['tray'], r['pos_time'], r['lat'], r['lon'])
-        if k in seen: continue
-        seen.add(k)
-        c, _ = ch.add(r['line'], r['tray'], ts(r['pos_time']), r['lat'], r['lon'], r['spd'])
+        if k not in seen: seen.add(k); yield r
+
+def chained(rows):
+    """{(line, tray): [chain, ...]} of fixes in order, before join()."""
+    ch, out, known = Chainer(), collections.defaultdict(list), set()
+    for r in rows:
+        c, _ = ch.add(r['line'], r['tray'], ts(r['pos_time']), r['lat'], r['lon'], r['spd'], r['hdg'])
         if c and id(c) not in known: known.add(id(c)); out[(r['line'], r['tray'])].append(c)
-    return {k: join(v, SH.length(k[1])) for k, v in out.items()}
+    return out
+
+def chains(rows):
+    """rows: recorded fixes. Returns {(line, tray): [chain, ...]}."""
+    return {k: join(turns(v), SH.length(k[1])) for k, v in chained(fixes(rows)).items()}
+
+def strays(rows):
+    """{(line, tray): [chain, ...]} of moving buses on another trayecto of their line than the one they report: over OFF m from the
+    reported one or heading against it, and on this one, heading along it. On 2026-12-25 a line 6 bus drove three trips that way."""
+    lines = collections.defaultdict(list)
+    for line, tray in G.INDEX: lines[line].append(tray)
+    def fits(tray, r): return any(along(tray, v[2], r['hdg']) for v in SH.visits(tray, *SH.xy(r['lat'], r['lon']), OFF))
+    return chained(dict(r, tray=tray) for r in fixes(rows) if r['spd'] and r['hdg'] is not None and SH.shape(r['tray']) and not fits(r['tray'], r)
+                   for tray in lines[r['line']] if tray != r['tray'] and fits(tray, r))
+
+def turns(cs):
+    """When a fix is out of reach of its bus's chain (put on the wrong pass of a street used twice), it begins a second chain, and both
+    then take the bus's fixes in turn. Two chains that overlap in time are one bus when every change from one to the other fits one
+    bus: at most BACK m back, and no farther ahead than it can drive."""
+    cs = sorted(cs, key=lambda c: c[0][0]); i = 0
+    while i < len(cs):
+        for j in range(i + 1, len(cs)):
+            if cs[j][0][0] > cs[i][-1][0]: j = None; break
+            both = sorted([(p, 0) for p in cs[i]] + [(p, 1) for p in cs[j]])
+            if all(p[0] < q[0] and -BACK <= q[1] - p[1] <= VMAX * (q[0] - p[0]) + 80 for (p, a), (q, b) in zip(both, both[1:]) if a != b): break
+        else: j = None
+        if j is None: i += 1; continue
+        cs[i] = forward(Chain(p for p, _ in both)); del cs[j]
+    return cs
+
+def forward(run):
+    """The run with progress that never decreases."""
+    for x in range(1, len(run)):
+        if run[x][1] < run[x - 1][1]: run[x] = (run[x][0], run[x - 1][1], *run[x][2:])
+    return run
 
 def join(cs, length):
     """Chaining live cuts a run in pieces when a position jumps back, leaves the shape, or is missing for a while. Looking back, the
@@ -98,11 +144,8 @@ def join(cs, length):
         if i in before: continue
         run, k = Chain(cs[i]), i
         while k in after:
-            k = after[k]; m = run[-1][1]
-            run += [(p[0], max(m, p[1]), *p[2:]) for p in cs[k]]
-            for x in range(len(run) - len(cs[k]) + 1, len(run)):           # progress never decreases
-                if run[x][1] < run[x - 1][1]: run[x] = (run[x][0], run[x - 1][1], *run[x][2:])
-        out.append(run)
+            k = after[k]; run += cs[k]
+        out.append(forward(run))
     return out
 
 def time_at(a, b, m, speeds=True):
@@ -167,9 +210,10 @@ def arrivals(ch, stops):
 
 SLOW = 2.5        # m/s, stops included: a bus out of sight is given this long to have passed
 
-def unseen(ch, stops):
+def unseen(ch, stops, strays={}):
     """{(stop_id, line): [(from, to)]}: times when a bus may have passed without being seen. It was between two positions far apart in
-    time, or its run begins or ends mid-route (signal lost, or the driver set the next route early)."""
+    time, or its run begins or ends mid-route (signal lost, or the driver set the next route early). Also when a bus of strays() passed,
+    30 s to either side: whether it serves the stops is not known."""
     out = collections.defaultdict(list)
     for key, cs in ch.items():
         S = stops.get(key, [])
@@ -181,6 +225,11 @@ def unseen(ch, stops):
             for stop, m in S:
                 if m > c[-1][1] + EDGE: out[(stop, key[0])].append((c[-1][0], c[-1][0] + (m - c[-1][1]) / SLOW + 120))
                 if m < c[0][1] - EDGE: out[(stop, key[0])].append((c[0][0] - (c[0][1] - m) / SLOW - 120, c[0][0]))
+    for key, cs in strays.items():
+        S = stops.get(key, [])
+        for c in cs:
+            for a, b in zip(c, c[1:]):
+                for i, t in passes(a, b, S): out[(S[i][0], key[0])].append((t - 30, t + 30))
     return out
 
 def next_pass(times, windows, t, end, horizon=3600):
