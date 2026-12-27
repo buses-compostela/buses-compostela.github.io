@@ -35,6 +35,7 @@ svg { display: block; width: 100%; height: auto; }
 #tip { position: fixed; pointer-events: none; background: #fff; border: 1px solid var(--grid); border-radius: 4px; padding: 5px 8px; font-size: 12px;
   box-shadow: 0 1px 5px rgba(0,0,0,.15); display: none; font-variant-numeric: tabular-nums; z-index: 5; }
 #map { height: 540px; border: 1px solid var(--grid); border-radius: 6px; }
+#progress svg { min-width: 760px; }
 #ramp { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 6px 0; } #ramp i { width: 28px; height: 8px; display: inline-block; }
 </style>
 </head>
@@ -51,6 +52,11 @@ svg { display: block; width: 100%; height: auto; }
 <li><span class="key" style="background:var(--current)"></span><b>Constant delay</b>: the bus keeps the delay it has now</li>
 <li><span class="key" style="background:var(--timetable)"></span><b>Timetable</b>: no realtime data</li>
 </ul>
+
+<h2>Error after each change</h2>
+<p id="progress-result"></p>
+<div id="progress"></div>
+<p class="note" id="progress-note"></p>
 
 <h2>Next bus at a stop</h2>
 <div id="slices"></div>
@@ -82,9 +88,9 @@ svg { display: block; width: 100%; height: auto; }
 <li><b>Real times</b> come from recorded bus positions: when a bus passes the stop, or leaves it at the start of a route.</li>
 <li><b>No peeking:</b> each prediction uses only positions received before it.</li>
 <li><b>No answer counts as wrong.</b> When our feed has no prediction, the timetable counts, because that is what apps show.</li>
-<li><b>Left out:</b> cases where a bus may have passed without being seen, so the real time is unknown, and cases where a bus passes within 30 s of the question. The first kind is about 40% of all cases and harder to predict: with the arrivals that the app counts down to as the real times, our error is 11 to 22% higher there than in the other cases, and the app's about the same (measured on Dec 22 to 24, before the latest changes).</li>
+<li><b>Left out:</b> cases where a bus may have passed without being seen, so the real time is unknown, and cases where a bus passes within 30 s of the question. The first kind is 12 to 22% of the cases and harder to predict: with the arrivals that the app counts down to as the real times, our error is 5 to 34% higher there than in the other cases (Dec 22 to 26).</li>
 <li><b>The app's minutes</b> count from the moment of asking, as a rider reads them. Until Dec 25 this page counted from the slightly older time in the app's data, which made the app's error about 11 s too high.</li>
-<li><b>Check:</b> of the arrivals the app counts down to, where our recordings are complete, 92 to 96% match a real time within 90 s. By chance it would be 2 to 3%.</li>
+<li><b>Check:</b> of the arrivals the app counts down to, where our recordings are complete, 95 to 97% match a real time within 90 s. By chance it would be 0 to 4%.</li>
 <li><b>Accurate (Caltrans)</b> allows more error the farther away the bus is: −60 ln(t + 1.3) ≤ actual − predicted ≤ 60 ln(t + 1.5) seconds, with t the predicted minutes to arrival.</li>
 </ul>
 
@@ -164,6 +170,48 @@ function show(i) {
   $('jitter').textContent = `How much the predicted time of one arrival moves during its last 10 minutes (median range): app ${num(d.jitter.app)} s, constant delay ${num(d.jitter.current)} s, our feed ${num(d.jitter.new)} s.`;
 }
 
+function progress(p) {
+  const S = p.steps, n = S.length, W = 860, H = 430, L = 46, R = 132, T = 22, B = 44, GRAY = '#b0b0b0';
+  const kept = S.map((s, i) => ({...s, i})).filter(s => s.kind != 'tried'), app = S[0], last = kept.at(-1);
+  kept.forEach((k, j) => { if (j) S[k.i].before = kept[j - 1].value; });
+  const lo = Math.floor((Math.min(...S.map(s => s.value)) - 3) / 20) * 20, hi = Math.ceil((app.value + 3) / 20) * 20;
+  const x = i => L + (W - L - R) * i / (n - 1), y = v => T + (H - T - B) * (hi - v) / (hi - lo);
+  const day = d => new Date(d + 'T12:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric'});
+  const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + ' s';
+  let s = '';
+  for (let v = lo; v <= hi; v += 20) s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#666">${v} s</text>`;
+  for (let i = 1, a = 1; i <= n; i++) if (i == n || S[i].when != S[a].when) {       // the days along the bottom
+    const x0 = x(a - .5), x1 = x(i - .5);
+    s += `<line x1="${x0}" x2="${x0}" y1="${H - B}" y2="${H - B + 5}" stroke="var(--axis)"/>`;
+    if (x1 - x0 > 36) s += `<text x="${(x0 + x1) / 2}" y="${H - B + 16}" text-anchor="middle" font-size="11" fill="#666">${day(S[a].when)}</text>`;
+    a = i;
+  }
+  s += `<line x1="${x(n - .5)}" x2="${x(n - .5)}" y1="${H - B}" y2="${H - B + 5}" stroke="var(--axis)"/><line x1="${L}" x2="${x(n - .5)}" y1="${H - B}" y2="${H - B}" stroke="var(--axis)"/>`;
+  s += `<text x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#666">Changes in the order they were tried</text>`;
+  s += `<line x1="${L}" x2="${W - R}" y1="${y(app.value)}" y2="${y(app.value)}" stroke="#666" stroke-width="1.5" stroke-dasharray="6 4"/>`;
+  s += `<text x="${W - R + 8}" y="${y(app.value) + 4}" font-size="12" fill="#191919">STELA Bus app ${app.value.toFixed(0)} s</text>`;
+  S.forEach((t, i) => { if (t.kind == 'tried') s += `<circle cx="${x(i)}" cy="${y(t.value)}" r="3.5" fill="${GRAY}" stroke="#fff" stroke-width="1.5"/>`; });
+  s += `<path d="M${x(0)},${y(app.value)}${kept.slice(1).map(k => `H${x(k.i)}V${y(k.value)}`).join('')}H${x(n - 1)}" fill="none" stroke="var(--new)" stroke-width="2" stroke-linejoin="round"/>`;
+  kept.forEach(k => s += `<circle cx="${x(k.i)}" cy="${y(k.value)}" r="4.5" fill="var(--${k.kind == 'app' ? 'app' : 'new'})" stroke="#fff" stroke-width="2"/>`);
+  kept.slice(1).forEach(k => s += `<text transform="translate(${x(k.i) + 4},${y(k.value) - 8}) rotate(-50)" font-size="11" fill="#191919" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(k.short)}</text>`);
+  s += `<text x="${x(last.i) + 10}" y="${y(last.value) + 15}" font-size="12" font-weight="600" fill="#191919">Today ${last.value.toFixed(0)} s</text>`;
+  S.forEach((t, i) => s += `<circle data-i="${i}" cx="${x(i)}" cy="${y(t.value)}" r="9" fill="transparent"/>`);
+  const about = t => t.kind == 'app' ? `${t.value.toFixed(0)} s` : t.kind == 'kept' ? `${day(t.when)}, kept<br>${t.value.toFixed(1)} s, ${signed(t.value - t.before)} against the version before`
+    : `${day(t.when)}, tried on ${t.tried_on} days, dropped<br>${signed(t.change)} against the version it was tried on`;
+  const dot = c => `<span class="key" style="background:${c};border-radius:50%"></span>`;
+  const el = $('progress');
+  el.innerHTML = `<div class="legend"><span>${dot('var(--new)')}Kept</span><span>${dot(GRAY)}Tried and dropped</span></div><div class="scroll"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Mean error after each change">${s}</svg></div>
+    <details><summary>Table</summary>${table(['Change', 'Date', 'Result', 'Mean error', 'Against the version before'], S.map(t => [dot(t.kind == 'app' ? 'var(--app)' : t.kind == 'kept' ? 'var(--new)' : GRAY) + esc(t.label), t.when ? day(t.when) : '',
+      t.kind == 'tried' ? 'Dropped' : t.kind == 'kept' ? 'Kept' : '', t.kind == 'tried' ? '' : t.value.toFixed(1) + ' s', t.kind == 'tried' ? signed(t.change) : t.before ? signed(t.value - t.before) : '']))}</details>`;
+  el.querySelectorAll('circle[data-i]').forEach(c => { const t = S[c.dataset.i]; c.onmousemove = e => tip(e, `<b>${esc(t.label)}</b><br>${about(t)}`); c.onmouseleave = () => tip(); });
+  const tried = S.filter(t => t.kind == 'tried').length, c = p.check, names = p.days.map(day);
+  $('progress-result').innerHTML = `The mean error of a next-bus prediction went from <b>${app.value.toFixed(0)} s</b> with the app to <b>${last.value.toFixed(0)} s</b> with today's feed, ` +
+    `${(100 * (1 - last.value / app.value)).toFixed(0)}% less, in ${kept.length - 1} changes. ${tried} more were tried and dropped.`;
+  $('progress-note').textContent = `Every version answered the same ${p.cases.toLocaleString('en-US')} cases of ${names[0]} to ${names.at(-1)}. Errors over 10 minutes count as 10, and the minute taken off for close buses is left out. The timetable alone: ${p.timetable.toFixed(0)} s. ` +
+    `The rule for keeping a change: it helps on every day tried and holds on a day that was not used to design it. A gray point sits where the change measured at the time puts it. One below the line failed that rule, or another version of the same idea did better.` +
+    (c ? ` The changes of ${day(S.at(-1).when)} were designed on these days. On ${day(c.day)}, used only to check them, the error fell from ${c.versions[c.before].toFixed(0)} s to ${c.versions[c.last].toFixed(0)} s (app ${c.app.toFixed(0)} s).` : '');
+}
+
 const METRICS = {
   kmh: {get: s => s.kmh, stops: [8, 12, 16, 22, 30], unit: 'km/h', reverse: true},
   spread: {get: s => (s.hi - s.lo) / s.len * 1000, stops: [40, 70, 110, 160, 240], unit: 's per km'},
@@ -190,6 +238,7 @@ function map() {
   });
 }
 
+fetch('progress.json', {cache: 'no-cache'}).then(r => r.json()).then(progress);
 fetch('data.json', {cache: 'no-cache'}).then(r => r.json()).then(j => {
   data = j;
   $('day').innerHTML = j.days.map((d, i) => `<option value="${i}">${esc(d.label)}</option>`).join('');
