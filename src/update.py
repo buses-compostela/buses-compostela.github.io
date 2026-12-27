@@ -8,7 +8,7 @@ Timetables: the signature of every (line, date) from today to the API's horizon 
 and when a stored signature changes it rescans that line on every date. --full scans everything.
 Pass times: fetched for every service without them, and re-fetched for one service in PT_ROLL each run; a change re-fetches the
 whole line. The shape of a trayecto comes from the same request for its lowest service id.
-Usage: update.py [--full] [--today YYYY-MM-DD] | update.py --prune   (drop signatures before yesterday, no requests)"""
+Usage: update.py [--full] [--today YYYY-MM-DD] | update.py --prune   (drop signatures from before the day before yesterday, no requests)"""
 import argparse, hashlib, os, sys
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -34,7 +34,7 @@ def main():
     today = day(a.today) if a.today else datetime.now(ZoneInfo('Europe/Madrid')).date()
     S = store.sigs()
     if a.prune:                                            # drop past days, and timetables and pass times no remaining day uses
-        cut = (today - timedelta(1)).isoformat()
+        cut = (today - timedelta(2)).isoformat()           # the feed starts yesterday, and yesterday's trips after midnight are listed under the day before it
         S = {l: {d: s for d, s in m.items() if d >= cut} for l, m in S.items()}
         store.write_sigs(S)
         for l, m in S.items():
