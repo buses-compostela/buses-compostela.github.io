@@ -38,7 +38,7 @@ Predictions of 2 to 5 min are up to a minute early on purpose (never under 2 min
 
 ## Updates
 
-A GitHub Actions workflow (`.github/workflows/update.yml`) runs every day at 17:15 UTC, before Transitous fetches feeds for its nightly import:
+A GitHub Actions workflow (`.github/workflows/update.yml`) runs every day at 13:15 UTC (GitHub starts it hours later), before Transitous fetches feeds for its nightly import:
 
 1. `src/update.py` keeps `data/`, a compact copy of the API responses, current. Each run fetches every line's timetable for the next 10 days and for one day in 21 of the rest, probes past the last served date, and rescans a line on every date when its timetable changes. Pass times are rechecked for one service in 28. About 650 requests, 0.55 s apart.
 2. `src/build_gtfs.py` builds the zip. `src/services.py` turns the per-date timetables into GTFS services.
