@@ -12,7 +12,7 @@ experiments that were not kept.
       answer that every version was asked, and writes DIR/score-DAY.json. STELA_HOME as above.
   progress.py page DIR OUT.json [--check DAY] DAY...
       Joins the days (mean of the days' capped means) with TRIED and writes the chart's data. --check: a day that was not used to
-      design the changes, given apart.
+      design the versions from CHECK_SINCE on, given apart.
 
 The capped mean is the one of bench.py: absolute error, at most 600 s, 600 s without an answer."""
 import json, os, pickle, sys
@@ -35,7 +35,13 @@ VERSIONS = [
     ('5b09d4b', '2026-12-27', 'A trip that ran is over', 'A trip that ran is over', None),
     ('427e729', '2026-12-27', 'Wrong route label', 'A bus with the wrong route label takes the trip it drives', None),
     ('fb60020', '2026-12-27', 'Shapes without skipped loops', 'Route shapes without loops that buses skip', None),
+    ('ecc42f2', '2026-12-27', 'Bus at its terminal has not left', 'A bus near its first stop before the departure is at the start of its trip', None),
+    ('cb9044f', '2026-12-28', 'Trip that does not fit stays away', 'A trip that does not fit a bus no longer comes back to it', None),
+    ('5d9d06d', '2026-12-28', 'Recent buses count less far ahead', 'What slowed the last buses counts less for stops reached much later', None),
+    ('55d1cbb', '2026-12-28', 'Canceled trips when a line stops', 'Trips of a line that has stopped running are canceled (it changes nothing here: these cases need a bus that came)', None),
 ]
+
+CHECK_SINCE = '2026-12-27'      # the versions from this date on were designed on the days before the --check day and checked on it
 
 # Experiments that were not kept: (version they were tried on, label, change of the capped mean in s on each day tried, as measured
 # then against that version; negative is better). Kept needs a gain on every day tried and on a day not used to design the change.
@@ -67,6 +73,17 @@ TRIED = [
     ('5b09d4b', 'Pairs of trips by service number', [0.1, 0.0, 0.1, 0.0, 0.0]),
     ('5b09d4b', 'A trip is over only near its last stop', [0.3, 0.2, 0.4, 0.1, 0.0]),
     ('5b09d4b', 'No update for a trip left on the way', [0.4, 0.7, 0.3, 0.0, 0.0]),
+    ('fb60020', 'Rule for early buses that wait at a stop on the way', [0.2, 0.2, -0.2, -0.1, 0.0]),
+    ('fb60020', 'No trip for a bus that would start it over 20 minutes late', [4.6, 2.5, 1.2, 0.4, 1.6]),
+    ('ecc42f2', 'Bus of each trip as the operator app links it', [-1.4, -0.1, -0.6, -1.7, -1.2]),
+    ('ecc42f2', 'Departure waits for the bus the operator app links to it', [-0.1, 0.1, 0.1, 1.1, 0.0]),
+    ('ecc42f2', 'Trip held on its bus unless another fits clearly better', [0.6, 0.4, 0.3, 0.4, 0.2]),
+    ('ecc42f2', 'Repeated positions of the source dropped', [-0.3, -0.15, -0.05, 0.22, 1.23]),
+    ('ecc42f2', 'Traffic nearby in place of the whole city', [0.5, 0.1, 0.5, 2.2, 1.5]),
+    ('ecc42f2', 'Recent buses weighted by how recent they are', [0.1, -1.4, 0.2, -1.3, -0.8]),
+    ('ecc42f2', 'Usual lateness of each route at its first stop', [-0.23, -1.13, -2.02, -0.97, -0.52]),
+    ('ecc42f2', 'Departure moved by the lateness of the bus expected to make it', [0.94, -1.03, -1.21, -1.68, -0.56]),
+    ('ecc42f2', 'Small trees for departure times', [1.2, -1.0, -2.4, -1.7, -1.1]),
 ]
 
 def rows(src, day, out, history, ask=None):
@@ -125,8 +142,8 @@ def page(d, out, days, check=None):
     j = dict(days=days, cases=sum(s['cases'] for s in S), timetable=mean(lambda s: s['timetable']['capped']), steps=steps)
     if check:
         c = json.load(open(f'{d}/score-{check}.json'))
-        first = next(v[0] for v in VERSIONS if v[1] == VERSIONS[-1][1]); before = VERSIONS[[v[0] for v in VERSIONS].index(first) - 1][0]
-        j['check'] = dict(day=check, cases=c['cases'], app=c['app']['capped'], timetable=c['timetable']['capped'], before=before, last=VERSIONS[-1][0],
+        first = next(v[0] for v in VERSIONS if v[1] >= CHECK_SINCE); before = VERSIONS[[v[0] for v in VERSIONS].index(first) - 1][0]
+        j['check'] = dict(day=check, since=CHECK_SINCE, cases=c['cases'], app=c['app']['capped'], timetable=c['timetable']['capped'], before=before, last=VERSIONS[-1][0],
                           versions={v: s['capped'] for v, s in c['versions'].items()})
     json.dump(j, open(out, 'w'), ensure_ascii=False, separators=(',', ':'))
     print(out, len(steps), 'steps,', sum(s['kind'] == 'tried' for s in steps), 'not kept; from', steps[0]['value'], 'to', level[VERSIONS[-1][0]], 's')

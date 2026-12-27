@@ -209,7 +209,7 @@ function progress(p) {
     `${(100 * (1 - last.value / app.value)).toFixed(0)}% less, in ${kept.length - 1} changes. ${tried} more were tried and dropped.`;
   $('progress-note').textContent = `Every version answered the same ${p.cases.toLocaleString('en-US')} cases of ${names[0]} to ${names.at(-1)}. Errors over 10 minutes count as 10, and the minute taken off for close buses is left out. The timetable alone: ${p.timetable.toFixed(0)} s. ` +
     `The rule for keeping a change: it helps on every day tried and holds on a day that was not used to design it. A gray point sits where the change measured at the time puts it. One below the line failed that rule, or another version of the same idea did better.` +
-    (c ? ` The changes of ${day(S.at(-1).when)} were designed on these days. On ${day(c.day)}, used only to check them, the error fell from ${c.versions[c.before].toFixed(0)} s to ${c.versions[c.last].toFixed(0)} s (app ${c.app.toFixed(0)} s).` : '');
+    (c ? ` The changes made from ${day(c.since)} on were designed on these days. On ${day(c.day)}, used only to check them, the error fell from ${c.versions[c.before].toFixed(0)} s to ${c.versions[c.last].toFixed(0)} s (app ${c.app.toFixed(0)} s).` : '');
 }
 
 const METRICS = {
