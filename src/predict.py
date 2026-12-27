@@ -62,7 +62,12 @@ class Model:
         for i, tp in passes(c[-2], c[-1], S):
             last, c.last = c.last, (i, tp)
             if last and last[0] == i - 1:
-                self.observe((S[i - 1][0], S[i][0]), tp, tp - last[1], S[i][1] - S[i - 1][1])
+                t0 = last[1]
+                if i == 1:       # a wait just past the first stop is not running time: count from the end of the last standstill of 60 s
+                    for k in range(len(c) - 2, 0, -1):
+                        if c[k][0] <= t0: break
+                        if not c[k][2] and any(c[k][0] - q[0] >= 60 and c[k][1] - q[1] < 30 for q in c[max(0, k - 20):k]): t0 = c[k][0]; break
+                self.observe((S[i - 1][0], S[i][0]), tp, tp - t0, S[i][1] - S[i - 1][1])
 
     def observe(self, seg, t, dur, length):
         if not (0 < dur < 900 and length / dur < 25): return

@@ -1,7 +1,8 @@
 """What the feed predicts at one moment, from what the tracker holds. The server publishes it and bench.py scores it, so both run the
 same code.
 
-- A trip with a bus: predict.py from the bus's position. Without a model the tracker's delay is repeated.
+- A trip with a bus: predict.py from the bus's position. Without a model the tracker's delay is repeated. A bus standing ahead of
+  its timetable waits for it (holding()).
 - A trip without a bus yet, leaving within HORIZON: it leaves on time plus the usual start delay, or about now when that has passed
   (in ABSENT s when no bus of the line is near the first stop).
   GRACE s after the timetable its first stop goes back to the timetable, and LINGER s after it the other stops do.
@@ -17,6 +18,7 @@ STALE = 180          # s without a new position: no longer a running bus
 HORIZON = 3600       # s
 GRACE = 600          # s: 90% of the departures seen left within 4 to 8 min (dep_check.py). Longer keeps saying "now" at first stops
 ABSENT = 180         # s: with no bus of the line near its first stop, a trip leaves no sooner than this from now
+HOLD = 120           # s a bus stands ahead of its timetable before it is taken to wait for it (holding())
 NEAR = 150           # m
 LINGER = 1200        # s: later stops keep an overdue trip until then (fixed 2026-12-22, judged on 2026-12-23)
 TURN = 60            # s from the end of a trip to the departure of the bus's next one
@@ -24,7 +26,8 @@ END = 300            # m from the end of a trip to the first stop of the next on
 SLACK, WAIT = 180, 2400      # s: the timetable may have a bus leave before it arrives (line 1: by 2 min), or wait this long
 QUICK = 0.25         # the pace of a bus in a hurry: this quantile of each segment's times (predict.Model.soonest)
 
-Bus = collections.namedtuple('Bus', 'id line tray fix trip delay status prog hdg')      # fix: (t, lat, lon, km/h); trip may be None
+Bus = collections.namedtuple('Bus', 'id line tray fix trip delay status prog hdg still', defaults=(0.0,))
+# fix: (t, lat, lon, km/h); trip may be None; still: s the bus has stood within tracker.STILL m
 Forecast = collections.namedtuple('Forecast', 'bus nxt delays day')  # bus None: not running yet. delays: s, at stop nxt and each later
 # one. day: POSIX time of the midnight that starts the trip's service day
 
@@ -36,7 +39,7 @@ def buses(tk, asg):
         h = tr.hyp.get(a[0]) if a and a[4] != 'fallback' else None
         # a fallback trip, and one still published after the tracker dropped its history, take the bus's own progress (a layover: 0)
         prog = h.prog if h else tr.lastprog.get(a[0].split('_')[1], 0.0) if a and a[4] != 'layover' else 0.0
-        out.append(Bus(tr.id, tr.line, tr.tray, tr.last, a and a[0], a and a[1], a and a[4], prog, tr.hdg))
+        out.append(Bus(tr.id, tr.line, tr.tray, tr.last, a and a[0], a and a[1], a and a[4], prog, tr.hdg, tr.last[0] - tr.still[0] if tr.still else 0.0))
     return out
 
 def midnight(t):
@@ -44,14 +47,22 @@ def midnight(t):
     days a year the clocks change (01:00 or 23:00 the evening before); from 00:00, every delay of those days would be an hour off."""
     return datetime.fromtimestamp(t, R.TZ).replace(hour=12, minute=0, second=0, microsecond=0).timestamp() - 43200
 
+def holding(model, b, P, d0):
+    """s until a standing bus drives on, when it stands ahead of its timetable: it leaves when the timetable at its place is due.
+    Line 10 (100001), three trayectos of line 8 and 8A pass their first stop and wait 40 to 150 m on (a median of 10 min on line 10,
+    98% of its runs); loop lines wait at points on the way. Such a bus counts at once before its second stop, elsewhere after HOLD s.
+    Until 2026-12-27 it was predicted as driving on now: 6 to 8% of the riders' error in 2.5% of the cases."""
+    if b.fix[3] or b.status == 'layover' or b.prog < P[0] + 40 or not (b.still >= HOLD or len(P) > 1 and b.prog < P[1]): return 0.0
+    return max(0.0, d0 + T.sched_at(b.trip, b.prog)[0] + model.p['late'] - b.fix[0])
+
 def running_delays(model, b, now):
     P, sched = T.trip_prog(b.trip)
     if model is None:
         nxt = next((i for i, m in enumerate(P) if m >= b.prog - 30), len(P) - 1)
         return nxt, [b.delay] * (len(P) - nxt)
-    d0 = midnight(b.fix[0])
+    d0 = midnight(b.fix[0]); wait = holding(model, b, P, d0)
     nxt, times = model.times([s for s, _ in R.ST[b.trip]], P, sched, b.prog, b.fix[0], d0, b.delay, b.status == 'layover', now)
-    return nxt, [t - d0 - sched[nxt + j] for j, t in enumerate(times)]
+    return nxt, [t + wait - d0 - sched[nxt + j] for j, t in enumerate(times)]
 
 def standing(bs, tid, now):
     """Is a bus of the line near the trip's first stop? Positions up to LINGER s old count: a parked bus reports less often."""
@@ -85,7 +96,7 @@ def forecast(model, bs, now, pretrip=True, turn=True):
     if turn:
         for tid, f in out.items():
             P, sched = T.trip_prog(tid); b = f.bus
-            t0, m = (max(f.day + sched[0], now), 0.0) if b.status == 'layover' or b.prog < P[0] + 40 else (b.fix[0], b.prog)
+            t0, m = (max(f.day + sched[0], now), 0.0) if b.status == 'layover' or b.prog < P[0] + 40 else (b.fix[0] + holding(model, b, P, f.day), b.prog)
             pool[b.line].append([model.soonest([s for s, _ in R.ST[tid]], P, sched, m, t0, now, QUICK)[-1] + TURN, T.xy(*R.STOPS[R.ST[tid][-1][0]])])
         for b in bs:
             if not b.trip and now - b.fix[0] < LINGER: pool[b.line].append([now, T.xy(b.fix[1], b.fix[2])])
