@@ -8,8 +8,8 @@ same code.
   GRACE s after the timetable its first stop goes back to the timetable, and LINGER s after it the other stops do.
   No stop of it is reached before a bus of the line can be there: see forecast() and previous().
 
-Worse than that (2026-12-27): moving the whole trip by the delay its bus is expected to arrive with. A bus that leaves late makes up
-time on the way, so later stops were put too late (+2.1 to +2.9 s for riders on 2026-12-22)."""
+Worse than that (2026-12-27): moving the whole trip by the delay its bus is expected to arrive with (+2.1 to +2.9 s for riders on
+2026-12-22). previous() names the bus that makes the trip in about half of the weekday turnarounds."""
 import bisect, collections, math
 from datetime import datetime, timedelta
 import arrivals as A, gtfs as R, shapes as SH, tracker as T
@@ -111,7 +111,7 @@ def forecast(model, bs, now, pretrip=True, turn=True):
         # No stop is reached before a bus can be there. The departures of a line are served in order by its buses on their way to
         # the terminal: a trip that follows another one in the timetable (previous(); the others start with a bus from the depot)
         # takes the bus that can be at its first stop soonest, which is then busy until the trip ends. Its times move only when
-        # the trip before it has a bus, and only up to the earliest possible ones: a bus that leaves late makes up time on the way.
+        # the trip before it has a bus, and only up to the earliest possible ones (Model.soonest).
         # On 2026-12-26 line 1's 19:00 from Hospital Clínico left at 19:13, when its bus arrived; the feed had said "in 6 min"
         # at the next stop for 14 min.
         c = min((c for c in pool[tid.split('_')[0]] if math.dist(c[1], T.xy(*R.STOPS[ids[0]])) <= END), default=None) if tid in before else None

@@ -90,8 +90,8 @@ svg { display: block; width: 100%; height: auto; }
 
 <h2>Limits</h2>
 <ul>
-<li>Five days of service: three weekdays, a holiday, and a Saturday. No normal Sunday yet.</li>
-<li>All five days were used to choose parts of the method, so new days may score worse. Days not used for that will be added.</li>
+<li>Five days of service (three weekdays, a holiday, and a Saturday) and the morning of a Sunday.</li>
+<li>The five full days were used to choose parts of the method, so new days may score worse. The Sunday morning was used only to check changes chosen on the other days. Days not used at all will be added.</li>
 <li>The source does not say which trip a bus is on, so we infer it.</li>
 <li>Buses that never report a position are missing.</li>
 </ul>
@@ -102,7 +102,8 @@ svg { display: block; width: 100%; height: auto; }
 const NAMES = {app: 'App', current: 'Constant delay', new: 'Our feed', timetable: 'Timetable'};
 const PARTS = {'full model': 'Full method', 'without recent runs (live)': 'No runs of the last hour on each stretch', 'without city-wide factor': 'No city-wide traffic', 'without time of day': 'No time of day',
   'history only (no live, no city)': 'No live traffic at all', 'timetable segment times only': 'Timetable times between stops', 'distance prior instead of timetable': 'Distance instead of timetable where data is scarce',
-  'half blend with constant delay': 'Half constant delay', 'no trips without a bus': 'No predictions before a bus starts its trip'};
+  'half blend with constant delay': 'Half constant delay', 'no trips without a bus': 'No predictions before a bus starts its trip',
+  'departures do not wait for a bus': 'Departures do not wait for a bus to arrive'};
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const key = s => `<span class="key" style="background:var(--${s.replace('_feed', '')})"></span>`;
