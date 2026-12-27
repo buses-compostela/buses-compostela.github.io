@@ -5,7 +5,7 @@ The API has no vehicle id, so fixes of one line and trayecto are chained by prog
 where the shape passes a fix): a fix extends the chain whose speed best predicts its progress. Between two fixes of a chain (at most MAX_GAP s apart) the time at a stop's shape_dist_traveled is
 interpolated with a monotone cubic through both fixes, with the reported speeds as end slopes: it reduces to constant speed when the
 speeds agree with the mean speed, and bends when the bus is leaving or approaching a standstill. A chain that begins just after a
-stop, or ends just before it, passes it at that fix. A route's first stop is timed at departure. Fixes farther than OFF m from the shape are ignored.
+stop, or ends just before it, passes it at that fix. A route's first stop is timed at departure (left()). Fixes farther than OFF m from the shape are ignored.
 
 holdout() scores the interpolation: hide each middle fix of a chain and predict when the bus reached that point."""
 import bisect, collections, math, os, sys
@@ -21,6 +21,7 @@ JOIN_GAP = 600    # s without a usable position after which two pieces are not j
 BACK = 300        # m a run may seem to go back where two pieces join
 EDGE = 60         # m: chain ends this close to a stop count as passing it
 DEP = 40          # m past the first stop: the bus has left
+LEFT = 150        # m past the first stop: a bus that stands up to here is still waiting to leave
 
 def ts(s):
     d = datetime.fromisoformat(s)
@@ -128,6 +129,22 @@ def passes(a, b, stops):
         if a[1] < g <= b[1]: out.append((i, time_at(a, b, g)))
     return out
 
+def left(c, t, m0):
+    """When the run c left its first stop (at m0), given the time t it was DEP m past it. That time, unless the bus then stood
+    within LEFT m of the stop (speed 0, 60 s within 30 m): then the time it moved on. On lines 2, 8, 10 and 8A buses wait for
+    their departure 45 to 120 m past the stop, 7% of all runs for over 2 min (2026-12-22 to -26), and leave that place by the
+    timetable. Until 2026-12-27 those runs counted as gone when they got there, up to 30 min before."""
+    k = None
+    for j in range(bisect.bisect_left(c, (t,)), len(c) - 1):
+        if c[j][1] >= m0 + LEFT: break
+        if not c[j][2] and any(c[j][0] - q[0] >= 60 and c[j][1] - q[1] < 30 for q in c[max(0, j - 20):j]): k = j
+    if k is None: return t
+    return time_at(c[k], c[k + 1], min(c[k + 1][1], c[k][1] + DEP)) if c[k + 1][1] > c[k][1] else c[k + 1][0]
+
+def run_passes(c, S):
+    """[(stop index, time, seconds between the two fixes around it)] of a whole run, its first stop timed by left()."""
+    return [(i, left(c, t, S[0][1]) if i == 0 else t, b[0] - a[0]) for a, b in zip(c, c[1:]) for i, t in passes(a, b, S)]
+
 def arrivals(ch, stops):
     """{(stop_id, line): [(time, seconds between the two fixes around it, is a first-stop departure, is a last-stop arrival)]},
     sorted. Passes mid-route, departures at first stops."""
@@ -135,8 +152,7 @@ def arrivals(ch, stops):
     for key, cs in ch.items():
         S = stops.get(key, [])
         for c in cs:
-            for a, b in zip(c, c[1:]):
-                for i, t in passes(a, b, S): raw[(S[i][0], key[0])].append((t, b[0] - a[0], i == 0, i == len(S) - 1))
+            for i, t, gap in run_passes(c, S): raw[(S[i][0], key[0])].append((t, gap, i == 0, i == len(S) - 1))
             for i, (stop, m) in enumerate(S):
                 if i == 0: continue
                 if m <= c[0][1] <= m + EDGE: raw[(stop, key[0])].append((c[0][0], 0, False, i == len(S) - 1))

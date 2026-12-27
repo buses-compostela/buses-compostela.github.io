@@ -12,7 +12,7 @@ Worse than that (2026-12-27): moving the whole trip by the delay its bus is expe
 time on the way, so later stops were put too late (+2.1 to +2.9 s for riders on 2026-12-22)."""
 import bisect, collections, math
 from datetime import datetime, timedelta
-import gtfs as R, shapes as SH, tracker as T
+import arrivals as A, gtfs as R, shapes as SH, tracker as T
 
 STALE = 180          # s without a new position: no longer a running bus
 HORIZON = 3600       # s
@@ -62,7 +62,10 @@ def running_delays(model, b, now):
         return nxt, [b.delay] * (len(P) - nxt)
     d0 = midnight(b.fix[0]); wait = holding(model, b, P, d0)
     nxt, times = model.times([s for s, _ in R.ST[b.trip]], P, sched, b.prog, b.fix[0], d0, b.delay, b.status == 'layover', now)
-    return nxt, [t + wait - d0 - sched[nxt + j] for j, t in enumerate(times)]
+    times = [t + wait for t in times]
+    if nxt == 1 and not b.fix[3] and b.prog < P[0] + A.LEFT:       # it stands just past its first stop: it has not left (arrivals.left)
+        nxt, times = 0, [min(times[0], max(d0 + sched[0] + model.p['late'], now + model.p['ready'])), *times]
+    return nxt, [t - d0 - sched[nxt + j] for j, t in enumerate(times)]
 
 def standing(bs, tid, now):
     """Is a bus of the line near the trip's first stop? Positions up to LINGER s old count: a parked bus reports less often."""
@@ -188,7 +191,7 @@ def place(b, f, now, shown):
     before = shown.pop(b.id, None)
     if not f or b.status == 'layover': return raw
     prg, sched = T.trip_prog(b.trip); tray = b.trip.split('_')[1]
-    if b.prog < prg[0] + 40: return raw             # waiting to leave
+    if b.prog < prg[0] + 40 or f.nxt == 0: return raw             # waiting to leave
     la, lo, _ = point(tray, b.prog)
     (ax, ay), (bx, by) = T.xy(lat, lon), T.xy(la, lo)
     if math.hypot(ax - bx, ay - by) > ON_ROUTE: return raw

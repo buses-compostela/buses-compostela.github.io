@@ -22,7 +22,7 @@ import bisect, collections, concurrent.futures, gzip, json, math, os, pickle, ra
 from datetime import datetime, timedelta
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from home import HOME
-from arrivals import ts, route_stops, chains, arrivals, passes, unseen, next_pass
+from arrivals import ts, route_stops, chains, arrivals, passes, run_passes, unseen, next_pass
 import forecast as F, predict as P, gtfs as R, shapes as SH, tracker as T
 from forecast import midnight
 
@@ -105,10 +105,9 @@ class Truth:
         for n, (key, c) in enumerate(self.runs):
             S = STOPS.get(key, []); left = None
             for p in c: self.at[(key[0], p[0], round(p[3]), round(p[4]))] = (n, p[1])
-            for a, b in zip(c, c[1:]):
-                for i, t in passes(a, b, S):
-                    self.passes[(S[i][0], key[0])].append((t, n))
-                    if i == 0: left = t
+            for i, t, _ in run_passes(c, S):
+                self.passes[(S[i][0], key[0])].append((t, n))
+                if i == 0: left = t
             if left is None: continue
             d = datetime.fromtimestamp(left, R.TZ)
             fit = [(left - midnight(left) - R.ST[tid][0][1], tid) for tid in R.INDEX.get(key, []) if R.active(R.TRIPS[tid]['service_id'], d)]

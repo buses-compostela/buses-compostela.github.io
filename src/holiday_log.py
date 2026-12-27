@@ -39,7 +39,7 @@ def main(day):
     for key, cs in ch.items():
         for c in cs:
             if c[-1][1] - c[0][1] < 1000: continue
-            for a, b in zip(c, c[1:]): seen[(key[0], dirs.get(key[1], 0))] |= {hm(t) for i, t in B.passes(a, b, B.STOPS.get(key, [])) if i == 0}
+            seen[(key[0], dirs.get(key[1], 0))] |= {hm(t) for i, t, _ in B.run_passes(c, B.STOPS.get(key, [])) if i == 0}
     span = lambda s: f'{min(s)}-{max(s)} ({len(s)})' if s else 'none'
     late = lambda s: {x for x in s if not SV.is_night(x)}
     print(f'{day}, departures from 05:30: first-last (number)\n line dir  API                  feed                 recorded')
