@@ -28,6 +28,9 @@ FALLBACK = (-600, 3600)          # for a bus nothing else fits: s before a trip'
 LATE0 = 1500   # seconds late before the delay prior starts to penalize (heavy traffic in the center on 2026-12-21)
 STILL, PARKED, OFF_ROUTE = 100, 300, 150   # a bus that stays within STILL m for PARKED s, over OFF_ROUTE m from its route, is parked
 VMAX = 25          # m/s along the route, as in arrivals.py
+ASTRAY = 3         # moving positions in a row that say whether a bus drives the trayecto it reports or another one of its line
+ON_TIME = (-300, 900)            # s of delay at which a bus on another trayecto than it reports can take a free trip of that one
+ARRIVED, SKIPPED = 300, 1000     # m before the end of a route that count as its end; m of its next route a bus can have skipped there
 HEADING = 45       # degrees between a moving bus's heading and its route: under it for 97% of the positions the truth chains
 def plausible(h):
     """Limits on the delay of an accepted trip: at most 5 min early (15 min while waiting at the first stop) and 40 min late. They
@@ -49,6 +52,12 @@ class Track:
     on = None        # (trayecto, progress m) of the last position, when the bus can be on that route there (Tracker.passes)
     placed = None    # {trayecto: time of its last place on it}
     waits = None     # the trip published for it while it stood at that trip's first stop
+    lab = None       # the trayecto it reported last
+    miss = hits = 0  # moving positions in a row off, and on, that trayecto
+    astray = False   # it drives another trayecto than it reports (Tracker.stray)
+    on_others = {}   # {other trayecto of its line: moving positions in a row on it}
+    others = frozenset()     # its candidate trips of those
+    path = math.inf  # m driven since it was last at the end of a route
     left = None      # the trip it left the first stop on (Tracker.assignment): no delay limit applies to it
     def __init__(s, line, tray, t, lat, lon, spd):
         Track._n += 1; s.id = Track._n
@@ -155,6 +164,29 @@ class Tracker:
         if tray == o['tray']: tr.on = (tray, b[1]) if vis else None
         return b[0], b[1]
 
+    def stray(self, tr, o, x, y, cands):
+        """Does the bus drive the trayecto it reports? 2.7 to 4.4% of the moving bus-minutes fit only another one of the line (2026-12-22 to
+        -26). About half of that time is trips in service: a driver keeps the label of the way out for the way back, or a new driver on the way
+        already sets the next trayecto. Such a bus can take a free trip of the trayecto it drives (_strays()): tr.others. The others
+        drive to the start of their next trip."""
+        shape = SH.shape(o['tray'])
+        if tr.lab != o['tray']:
+            e = getattr(self, '_pub', {}).get(tr.id); h = tr.hyp.get(e[0]) if e else None
+            if h and h.prog >= trip_prog(e[0])[0][-2]: tr.path = 0.0       # the label changes by itself just before the last stop
+            tr.lab = o['tray']; tr.miss = tr.hits = 0; tr.astray = False
+        if len(tr.pts) > 1: tr.path += math.hypot(*[a - b for a, b in zip((x, y), xy(*tr.pts[-2][1:3]))])
+        for t in {o['tray'], *(c.split('_')[1] for c in tr.others)}:
+            if SH.shape(t) is not None and any(p[1] >= SH.length(t) - ARRIVED for p in self.passes(o, t, x, y)): tr.path = 0.0
+        if o['spd']:
+            on = shape is None or bool(self.passes(o, o['tray'], x, y))
+            tr.miss, tr.hits = (0, tr.hits + 1) if on else (tr.miss + 1, 0)
+            if tr.miss >= ASTRAY: tr.astray = True
+            elif tr.hits >= ASTRAY: tr.astray = False
+            tr.on_others = {t: tr.on_others.get(t, 0) + 1 for t in {c.split('_')[1] for c in cands} - {o['tray']} if self.passes(o, t, x, y)}
+            if tr.astray and shape and math.dist((x, y), xy(*shape[0][0])) < OFF_ROUTE: tr.astray = False; tr.miss = 0       # at its start
+        own = any(c.split('_')[1] == o['tray'] for c in cands)             # else step() takes every trip of the line anyway
+        tr.others = frozenset(c for c in cands if tr.on_others.get(c.split('_')[1], 0) >= ASTRAY or c in tr.hyp and c in tr.others) if tr.astray and own else frozenset()
+
     def step(self, tr, o):
         s, d = seconds_of_day(o['t'])
         x, y = xy(o['lat'], o['lon'])
@@ -164,7 +196,8 @@ class Tracker:
         n_prev = len(tr.pts) - 1
         best_prior = min((h.cost for h in tr.hyp.values()), default=0.0)
         cands = self.candidates(tr.line, d); own = [t for t in cands if t.split('_')[1] == o['tray']]
-        for tid in own or cands:       # the API names the trayecto: another one only if this has no trips today
+        self.stray(tr, o, x, y, cands)
+        for tid in [*(own or cands), *tr.others]:       # the API names the trayecto: another one only if this has no trips today, or stray()
             seq = R.ST[tid]; left = tid == tr.left
             if not (seq[0][1] - 1500 <= s <= seq[-1][1] + 1500 or left and s > seq[0][1]): continue
             tray = tid.split('_')[1]
@@ -231,8 +264,9 @@ class Tracker:
             h = tr.hyp.get(tr.left) if tr.left else None
             if (h is None or h.done or h.total > self.UNMATCHED_COST or tr.tray != tr.left.split('_')[1] or not self.fits(tr, h)
                     or h.prog >= trip_prog(tr.left)[0][-1] - START_M): tr.left = None
-        out = self._hungarian()
-        self._relaxed(out)
+        out = self._hungarian(); self._relaxed(out)
+        strays = self._strays(out)
+        if strays: out = {**self._hungarian(strays), **strays}; self._relaxed(out)
         self._layover(out)
         self._fallback(out)
         pub = self._debounce(out)
@@ -295,11 +329,25 @@ class Tracker:
         b = self.best(tr)
         return (tid, h.delay, h.anchored, b[2] if b else 0.0, status)
 
-    def _hungarian(self):
-        out, by_line, U = {}, {}, self.UNMATCHED_COST
-        ok = lambda tr, tid, h: (plausible(h) or tid == tr.left) and self.fits(tr, h)
+    def _strays(self, out):
+        """{bus: entry} for the buses that drive another trayecto than they report: a trip of that one that nobody holds and that they run
+        on time. A bus that has just ended a route and joins the other one far along is on its way to its next start."""
+        res = {}
         for tr in self.tracks:
-            if tr.hyp: by_line.setdefault(tr.line, []).append(tr)
+            if not tr.others: continue
+            taken = {e[0] for k, e in [*out.items(), *res.items()] if k != tr.id}; held = getattr(self, '_pub', {}).get(tr.id)
+            v = [(h.total, tid) for tid, h in tr.hyp.items() if tid in tr.others and tid not in taken and not h.done and h.total <= self.UNMATCHED_COST
+                 and START_M < h.prog < trip_prog(tid)[0][-1] - START_M and self.fits(tr, h)
+                 and (held and held[0] == tid and plausible(h) or ON_TIME[0] <= h.delay <= ON_TIME[1] and h.prog <= tr.path + SKIPPED)]
+            if v: res[tr.id] = self._entry(tr, min(v)[1])
+        return res
+
+    def _hungarian(self, skip=()):
+        out, by_line, U = {}, {}, self.UNMATCHED_COST
+        gone = {e[0] for e in skip.values()} if skip else ()       # the trips _strays() gave away
+        ok = lambda tr, tid, h: tid not in tr.others and tid not in gone and (plausible(h) or tid == tr.left) and self.fits(tr, h)
+        for tr in self.tracks:
+            if tr.hyp and tr.id not in skip: by_line.setdefault(tr.line, []).append(tr)
         for line, trs in by_line.items():
             trips = sorted({tid for tr in trs for tid, h in tr.hyp.items() if ok(tr, tid, h) and h.total <= U})
             if not trips: continue
@@ -320,7 +368,7 @@ class Tracker:
         for tr in sorted(self.tracks, key=lambda t: t.id):
             if tr.id in out or not tr.hyp: continue
             for tid, h in sorted(tr.hyp.items(), key=lambda kv: kv[1].total):
-                if tid in taken or h.done or h.total > self.UNMATCHED_COST + 3.0 or not self.fits(tr, h): continue
+                if tid in taken or tid in tr.others or h.done or h.total > self.UNMATCHED_COST + 3.0 or not self.fits(tr, h): continue
                 if not ((-1200 if h.prog < 150 else -600) <= h.delay <= 3600): continue
                 taken.add(tid); out[tr.id] = self._entry(tr, tid, 'relaxed'); break
 
