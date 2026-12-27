@@ -31,6 +31,8 @@ VMAX = 25          # m/s along the route, as in arrivals.py
 ASTRAY = 3         # moving positions in a row that say whether a bus drives the trayecto it reports or another one of its line
 ON_TIME = (-300, 900)            # s of delay at which a bus on another trayecto than it reports can take a free trip of that one
 ARRIVED, SKIPPED = 300, 1000     # m before the end of a route that count as its end; m of its next route a bus can have skipped there
+TERMINAL = 200       # m around a trip's first stop, straight
+SOON = 60            # s: a bus there this much before the departure has not left, wherever its position projects on the shape
 HEADING = 45       # degrees between a moving bus's heading and its route: under it for 97% of the positions the truth chains
 def plausible(h):
     """Limits on the delay of an accepted trip: at most 5 min early (15 min while waiting at the first stop) and 40 min late. They
@@ -212,6 +214,7 @@ class Tracker:
                 tail = SH.nearest(tray, x, y, lo=Lt - LOOP_BAND, hi=Lt)       # reading as the end of a lap
                 if head and tail and head[0] <= 150 and tail[0] <= 150:   # keep the reading near the last progress too: C2 passes
                     opts += [(head[0], head[1]), (tail[0], tail[1])]       # within 150 m of its terminal 4.2 km into the lap
+            if not SH.is_loop(tray) and s < seq[0][1] - SOON and math.hypot(*[a - b for a, b in zip((x, y), xy(*R.STOPS[seq[0][0]]))]) < TERMINAL: opts = [(dist0, 0.0)]
             h = tr.hyp.get(tid)
             if h is not None and h.done:
                 seen.add(tid); continue
