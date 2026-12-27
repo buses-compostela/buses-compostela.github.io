@@ -27,7 +27,7 @@ import forecast as F, predict as P, gtfs as R, shapes as SH, tracker as T
 from forecast import midnight
 
 # Days looked at while choosing settings or designing the method. Scores on them are not evidence: judge on later days.
-SEEN_DAYS = {'2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26'}     # the last two: tracker.parked
+SEEN_DAYS = {'2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27'}     # Dec 25 and 26: tracker.parked; Dec 27: the changes of 2026-12-28
 
 STOPS = route_stops()
 
@@ -307,7 +307,7 @@ def trips(day, since=0):
 ABLATIONS = {'full model': {}, 'without recent runs (live)': dict(k_live=None), 'without city-wide factor': dict(beta=0), 'without time of day': dict(hour=None),
              'history only (no live, no city)': dict(k_live=None, beta=0), 'timetable segment times only': dict(k=1e9, k_live=None, beta=0),
              'distance prior instead of timetable': dict(prior='dist'), 'half blend with constant delay': dict(alpha=0.5)}
-OPTIONS = {'no trips without a bus': dict(pretrip=False), 'departures do not wait for a bus': dict(turn=False), 'a trip that ran is not over': dict(ran=False)}
+OPTIONS = {'no trips without a bus': dict(pretrip=False), 'departures do not wait for a bus': dict(turn=False), 'a trip that ran is not over': dict(ran=False), 'no line is quiet': dict(quiet=False)}
 
 def jitter(rows, src):
     """Median, over arrivals with 3 or more predictions made in their last 10 minutes, of the range of the predicted times."""

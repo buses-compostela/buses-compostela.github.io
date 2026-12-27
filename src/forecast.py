@@ -7,6 +7,7 @@ same code.
   (in ABSENT s when no bus of the line is near the first stop).
   GRACE s after the timetable its first stop goes back to the timetable, and LINGER s after it the other stops do.
   No stop of it is reached before a bus of the line can be there: see forecast() and previous().
+- A trip without a bus on a line that has stopped running: canceled (Quiet), a Forecast without delays.
 
 Worse than that (2026-12-27): moving the whole trip by the delay its bus is expected to arrive with (+2.1 to +2.9 s for riders on
 2026-12-22). previous() names the bus that makes the trip in about half of the weekday turnarounds."""
@@ -110,8 +111,8 @@ def finished(model, bs, out, now):
         res[tid] = Forecast(None, j, [math.floor(min(s + late, t - 1) - s) for s in sched[j:]], r[2])
     return res
 
-def forecast(model, bs, now, pretrip=True, turn=True, ran=True):
-    """{trip: Forecast}"""
+def forecast(model, bs, now, pretrip=True, turn=True, ran=True, quiet=True):
+    """{trip: Forecast}. A canceled trip has no delays."""
     out = {}
     for b in sorted(bs, key=lambda b: b.fix[0]):       # should two buses share a trip, the latest position wins
         if b.trip and now - b.fix[0] <= STALE:
@@ -149,7 +150,50 @@ def forecast(model, bs, now, pretrip=True, turn=True, ran=True):
         nxt = int(t < now - GRACE)       # long overdue: the first stop goes back to the timetable
         out[tid] = Forecast(None, nxt, [x - d0 - sched[i] for i, x in enumerate(times)][nxt:], d0)
     out.update(over)
+    if quiet:
+        if not getattr(model, 'quiet', None): model.quiet = Quiet()       # also after restoring a state saved before 2026-12-28
+        stopped = model.quiet.trips(bs, deps, now)
+        for t, tid, d0 in deps:
+            if tid in stopped and t <= now + HORIZON and d0 + R.ST[tid][-1][1] > now - 30 and tid not in over and not (tid in out and out[tid].bus):
+                out[tid] = Forecast(None, len(R.ST[tid]), [], d0)
     return out
+
+SILENT = 900         # s without a position of the line
+MISSED = 2           # departures without a bus in that time
+BREAK = 3600         # s without a departure of the line: what comes after is another service (night buses, the next morning)
+
+class Quiet:
+    """Which lines have stopped running: a day that ends early without a notice (2026-12-24: the timetable ran to 23:00, the buses to
+    21:00). A line is quiet when no bus of it reported for SILENT s, its service began that long ago or more, and MISSED or more of its
+    departures came due in that time without a bus. A position of the line ends it. The silence counts only while buses of other lines
+    report: when the source fails every line is silent, and nothing is known. Departures on the two sides of a BREAK in the line's
+    timetable are apart: the night buses that did not run say nothing about the first bus of the morning."""
+    def __init__(self): self.clock, self.t, self.heard, self.served = 0.0, None, {}, {}
+    # clock: s with positions coming in; heard: {line: (clock, time) of its last position}; served: {trip a bus had: when}
+    def trips(self, bs, deps, now):
+        """The trips of the quiet lines, up to the next BREAK. deps: departures(), sorted."""
+        last = {}
+        for b in bs:
+            last[b.line] = max(last.get(b.line, 0), b.fix[0])
+            if b.trip and now - b.fix[0] <= STALE: self.served[b.trip] = now
+        self.served = {k: t for k, t in self.served.items() if now - t < 43200}
+        if self.t and any(now - t < STALE for t in last.values()): self.clock += now - self.t
+        self.t = now
+        service = collections.defaultdict(list)       # line: its departures of the service under way, or of the next one before the first
+        for t, tid, _ in deps:
+            v = service[tid.split('_')[0]]
+            if v and t - v[-1][0] > BREAK:
+                if t > now: v.append((math.inf, None))
+                else: v.clear()
+            if not v or v[-1][1]: v.append((t, tid))
+        out = set()
+        for l, v in service.items():
+            if l not in self.heard or last.get(l, 0) > self.heard[l][1]:
+                t = last.get(l, now); self.heard[l] = (self.clock - max(0.0, now - t), t)
+            c, t0 = self.heard[l]
+            if min(self.clock - c, now - v[0][0]) >= SILENT and sum(t0 - 60 < t <= now and tid not in self.served for t, tid in v) >= MISSED:
+                out |= {tid for _, tid in v}
+        return out
 
 _before = {}
 def previous(deps):

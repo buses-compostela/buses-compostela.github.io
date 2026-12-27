@@ -5,6 +5,7 @@
   way around (an update without a vehicle is a trip that has not left or one that is over, id trip-...); the vehicle is near the stretch of route before its
   next stop; the update does not put that stop in the past, or an earlier one in the future, by more than SLACK s; and it has every
   earlier stop whose timetable time is still over SLACK s ahead (readers show the timetable at a stop without an update).
+- A canceled trip (a line that has stopped running) has no vehicle and no stop updates.
 - Arrivals by stop: at ten stops, the same trips and scheduled times as the zip, and the trip updates' times.
 Usage: check_rt.py [zip_url_or_path] [folder_url_of_the_feeds] [polls, 5 s apart, default 6]. Exit code 1 if ids, stops or pairs do not
 match. The other lines are shares to compare over time: a bus on a diversion or without a recent position can miss them."""
@@ -58,6 +59,9 @@ for i in range(polls):
     on = {e.vehicle.trip.trip_id: e for e in vp.entity if e.vehicle.trip.trip_id}
     for t, e in upd.items():
         if t not in on and not e.id.startswith('trip-'): wrong['update of a bus without a vehicle'][t] += 1
+        if e.trip_update.trip.schedule_relationship == rt.TripDescriptor.CANCELED:        # a line that has stopped (forecast.Quiet)
+            n['canceled'] += 1
+            if t in on or e.trip_update.stop_time_update: wrong['canceled trip with a vehicle or with stop updates'][t] += 1
     for t, e in on.items():
         v, u = e.vehicle, upd.get(t); n['pairs'] += 1
         if not u: wrong['vehicle without an update'][t] += 1; continue
@@ -85,7 +89,7 @@ for st in sorted(due, key=lambda s: -len(due[s]))[:10]:
 if n['arrivals new since'] > n['arrivals'] / 10: wrong['arrivals not in the trip updates']['?'] += n['arrivals new since']
 if due and not n['arrivals']: wrong['no arrivals at stops with trip updates']['?'] += 1
 print(f"{n['arrivals']} arrivals at ten stops, {n['arrivals new since']} not in the trip updates read before them")
-print(f"{polls} polls: {n['updates']} trip updates, {n['stop updates']} stop updates, {n['vehicles']} vehicles, {n['pairs']} on a trip")
+print(f"{polls} polls: {n['updates']} trip updates ({n['canceled']} canceled), {n['stop updates']} stop updates, {n['vehicles']} vehicles, {n['pairs']} on a trip")
 for w in sorted(wrong): print(f"  {w}: {sum(wrong[w].values())} ({100 * sum(wrong[w].values()) / max(1, n['pairs']):.1f}% of pairs)  {', '.join(t for t, _ in wrong[w].most_common(6))}")
 hard = [w for w in wrong if not w.startswith('share')]
 print('FAIL: ' + '; '.join(hard) if hard else 'ids, stops and pairs match')

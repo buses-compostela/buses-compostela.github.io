@@ -102,12 +102,14 @@ def finish(vp, e, at):
     nxt = max(raw.current_stop_sequence - 1, next((i for i, m in enumerate(prg) if m >= at.m), len(prg) - 1))
     p.stop_id, p.current_stop_sequence = seq[nxt][0], nxt + 1
 
+QUIET = [[]]       # the lines whose trips without a bus are canceled now (forecast.Quiet), to log every change
+
 def build():
     now = time.time(); ts = int(now)
     vp, raw, tu = rt.FeedMessage(), rt.FeedMessage(), rt.FeedMessage()
     for f in (vp, raw, tu):
         f.header.gtfs_realtime_version = '2.0'; f.header.incrementality = rt.FeedHeader.FULL_DATASET; f.header.timestamp = ts
-    matched = active = layover = relaxed = upcoming = 0
+    matched = active = layover = relaxed = upcoming = canceled = 0
     with LOCK:
         bs = F.buses(TK, ASG[0])
         fc = F.forecast(MODEL, bs, now)
@@ -132,13 +134,16 @@ def build():
         u = tu.entity.add(id=f'bus-{f.bus.id}' if f.bus else f'trip-{tid}').trip_update
         t = f.bus.fix[0] if f.bus else now
         describe(u.trip, tid, f.day); u.timestamp = int(t)
+        if f.bus is None and not f.delays: u.trip.schedule_relationship = rt.TripDescriptor.CANCELED; canceled += 1; continue       # forecast.Quiet: the line has stopped
         for i, late in (*F.passed(tid, f), *enumerate(f.delays, f.nxt)):
             x = u.stop_time_update.add(stop_sequence=i + 1, stop_id=R.ST[tid][i][0])
             x.arrival.delay = x.departure.delay = int(late)
             x.arrival.time = x.departure.time = int(f.day) + R.ST[tid][i][1] + int(late)     # MOTIS cuts a delay twice, a time once
         upcoming += f.bus is None and f.day + R.ST[tid][-1][1] + f.delays[-1] >= now
     for k in SHOWN.keys() - {b.id for b in bs}: del SHOWN[k]
-    return vp, raw, tu, dict(active=active, matched=matched, layover=layover, relaxed=relaxed, upcoming=upcoming)
+    quiet = sorted({tid.split('_')[0] for tid, f in fc.items() if f.bus is None and not f.delays})
+    if quiet != QUIET[0]: QUIET[0] = quiet; print(f"lines that have stopped: {' '.join(quiet) or 'none'} ({canceled} trips canceled)", flush=True)
+    return vp, raw, tu, dict(active=active, matched=matched, layover=layover, relaxed=relaxed, upcoming=upcoming, canceled=canceled)
 
 def line_names():
     with zipfile.ZipFile(R.ZIP).open('routes.txt') as fh:
