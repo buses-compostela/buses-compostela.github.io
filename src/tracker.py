@@ -9,7 +9,7 @@ Evidence per position fix:
 - progress along the trip does not run backward,
 - the trayecto the API reports: other trayectos are not considered,
 - how late the bus left the first stop: a cost fixed at departure.
-The other costs decay (factor 0.9 per fix).
+The other costs decay (factor 0.9 per fix). A bus parked away from its route holds no trip it would be on the road for (fits()).
 Usage as a replay:  venv/bin/python tracker.py rec/vehicles-YYYY-MM-DD.jsonl
 """
 import json, math, os, sys
@@ -24,6 +24,7 @@ START_SD, START_CAP = 300, 4.0   # s late at departure that cost 1, and the most
 OTHER_ROUTE = 300  # m added to the distance between a bus and a fix that reports another trayecto
 FALLBACK = (-600, 3600)          # s early and late allowed for a bus nothing else fits
 LATE0 = 1500   # seconds late before the delay prior starts to penalize (heavy traffic in the center on 2026-12-21)
+STILL, PARKED, OFF_ROUTE = 100, 300, 150   # a bus that stays within STILL m for PARKED s, over OFF_ROUTE m from its route, is parked
 KX, KY = 111320 * math.cos(math.radians(LAT0)), 110540
 def xy(lat, lon): return ((lon - LON0) * KX, (lat - LAT0) * KY)
 
@@ -62,6 +63,8 @@ class Hyp:
 class Track:
     _n = 0
     hdg = None       # last reported heading, degrees
+    still = None     # (t, x, y) of the first position of its standstill: every position since is within STILL m of it
+    far = None       # (last position, trayectos of its candidate trips, is it over OFF_ROUTE m from all of them), for Tracker.parked
     def __init__(s, line, tray, t, lat, lon, spd):
         Track._n += 1; s.id = Track._n
         s.line, s.tray = line, tray
@@ -132,6 +135,7 @@ class Tracker:
     def step(self, tr, o):
         s, d = seconds_of_day(o['t'])
         x, y = xy(o['lat'], o['lon'])
+        if tr.still is None or math.hypot(x - tr.still[1], y - tr.still[2]) > STILL: tr.still = (o['t'], x, y)
         seen = set(); projs = {}
         n_prev = len(tr.pts) - 1
         best_prior = min((h.cost for h in tr.hyp.values()), default=0.0)
@@ -198,11 +202,30 @@ class Tracker:
     def assignment(self):
         """Bus-to-trip assignment, one bus per trip. Returns {track id: (trip, delay, anchored, margin, status)}: optimal per line,
         then relaxed delay limits for leftover buses, buses waiting linked to their next departure, and a fallback."""
+        self.idle = {tr.id for tr in self.tracks if self.parked(tr)}
         out = self._hungarian()
         self._relaxed(out)
         self._layover(out)
         self._fallback(out)
         return self._debounce(out)
+
+    idle = frozenset()   # ids of the parked buses, set by assignment()
+
+    @staticmethod
+    def parked(tr):
+        """A bus standing away from the route of every trip it could be on: in a depot, out of service, or on a break before its
+        next departure. A bus on a diversion moves."""
+        if not tr.hyp or tr.still is None or tr.last[0] - tr.still[0] < PARKED: return False
+        trays = frozenset(tid.split('_')[1] for tid in tr.hyp)
+        if tr.far is None or tr.far[:2] != (tr.last, trays):       # once per position, not per poll
+            x, y = xy(*tr.last[1:3]); tr.far = (tr.last, trays, all(SH.nearest(t, x, y)[0] > OFF_ROUTE for t in trays))
+        return tr.far[2]
+
+    def fits(self, tr, h):
+        """May the bus hold the trip? A parked bus only one it has not left on: the nearest place on the route says nothing about a
+        bus that is not driving it. Buses parked 340 to 720 m from line 1 held its trips, 3 km along, for 2.6 to 3.4 h on each of
+        2026-12-22, -23, -24 and -26. A bus waiting off the route near its start keeps its trip, and with it the trip's delay."""
+        return h.prog < START_M or tr.id not in self.idle
 
     DEBOUNCE = 3   # polls
     def _debounce(self, out):
@@ -244,14 +267,14 @@ class Tracker:
         for tr in self.tracks:
             if tr.hyp: by_line.setdefault(tr.line, []).append(tr)
         for line, trs in by_line.items():
-            trips = sorted({tid for tr in trs for tid, h in tr.hyp.items() if plausible(h) and h.total <= U})
+            trips = sorted({tid for tr in trs for tid, h in tr.hyp.items() if plausible(h) and h.total <= U and self.fits(tr, h)})
             if not trips: continue
             col = {t: j for j, t in enumerate(trips)}
             n, m = len(trs), len(trips) + len(trs)
             cost = [[1e6] * m for _ in range(n)]
             for i, tr in enumerate(trs):
                 for tid, h in tr.hyp.items():
-                    if tid in col and plausible(h): cost[i][col[tid]] = h.total     # plausible for this bus, not only for another
+                    if tid in col and plausible(h) and self.fits(tr, h): cost[i][col[tid]] = h.total     # for this bus, not only for another
                 cost[i][len(trips) + i] = U
             for i, j in enumerate(hungarian(cost)):
                 if j < len(trips): out[trs[i].id] = self._entry(trs[i], trips[j])
@@ -263,7 +286,7 @@ class Tracker:
         for tr in sorted(self.tracks, key=lambda t: t.id):
             if tr.id in out or not tr.hyp: continue
             for tid, h in sorted(tr.hyp.items(), key=lambda kv: kv[1].total):
-                if tid in taken or h.done or h.total > self.UNMATCHED_COST + 3.0: continue
+                if tid in taken or h.done or h.total > self.UNMATCHED_COST + 3.0 or not self.fits(tr, h): continue
                 if not ((-1200 if h.prog < 150 else -600) <= h.delay <= 3600): continue
                 taken.add(tid); out[tr.id] = self._entry(tr, tid, 'relaxed'); break
 

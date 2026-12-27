@@ -33,7 +33,10 @@ def buses(tk, asg):
         out.append(Bus(tr.id, tr.line, tr.tray, tr.last, a and a[0], a and a[1], a and a[4], prog, tr.hdg))
     return out
 
-def midnight(t): return datetime.fromtimestamp(t, R.TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+def midnight(t):
+    """POSIX time from which GTFS counts the times of the service day of t: 12 h before its noon. That is 00:00, except on the two
+    days a year the clocks change (01:00 or 23:00 the evening before); from 00:00, every delay of those days would be an hour off."""
+    return datetime.fromtimestamp(t, R.TZ).replace(hour=12, minute=0, second=0, microsecond=0).timestamp() - 43200
 
 def running_delays(model, b, now):
     P, sched = T.trip_prog(b.trip)
@@ -56,7 +59,7 @@ def departures(now):
     for day in sorted({datetime.fromtimestamp(t, R.TZ).date() for t in (now - LINGER, now + HORIZON)}):
         if day not in _days:
             for old in [k for k in _days if k < day - timedelta(days=1)]: del _days[old]
-            d = datetime(day.year, day.month, day.day, tzinfo=R.TZ); d0 = d.timestamp()
+            d = datetime(day.year, day.month, day.day, 12, tzinfo=R.TZ); d0 = midnight(d.timestamp())
             _days[day] = [(d0 + seq[0][1], tid, d0) for tid, seq in R.ST.items() if R.active(R.TRIPS[tid]['service_id'], d)]
         out += _days[day]
     return out

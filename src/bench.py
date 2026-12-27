@@ -27,7 +27,7 @@ import forecast as F, predict as P, rt_server as R, tracker as T
 from forecast import midnight
 
 # Days looked at while choosing settings or designing the method. Scores on them are not evidence: judge on later days.
-SEEN_DAYS = {'2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'}
+SEEN_DAYS = {'2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26'}     # the last two: tracker.parked
 
 SHAPES, STOPS = load_feed(zipfile.ZipFile(f'{HOME}/out/gtfs.zip'))
 
@@ -240,7 +240,7 @@ def timetable(k, now, skip=()):
     if v is None:
         v = _tt[key] = []
         for day in (d, d + timedelta(days=1)):       # after the last bus, the next one is tomorrow's first
-            d0 = day.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+            d0 = midnight(day.replace(hour=12).timestamp())
             v += [(d0 + s, tid) for tid, seq in R.ST.items() if R.TRIPS[tid]['route_id'] == k[1] and R.active(R.TRIPS[tid]['service_id'], day)
                   for i, (st, s) in enumerate(seq) if st == k[0] and not (first and i == len(seq) - 1)]
         v.sort()

@@ -179,7 +179,7 @@ def our_etas(now):
     for e in tu.entity:
         u = e.trip_update; tid = u.trip.trip_id; seq = R.ST.get(tid)
         if not seq: continue
-        midnight = datetime.strptime(u.trip.start_date, '%Y%m%d').replace(tzinfo=R.TZ).timestamp()
+        midnight = F.midnight(datetime.strptime(u.trip.start_date, '%Y%m%d').replace(hour=12, tzinfo=R.TZ).timestamp())
         for s in u.stop_time_update:
             eta = midnight + seq[s.stop_sequence - 1][1] + s.arrival.delay - now
             k = (s.stop_id, u.trip.route_id)
@@ -236,8 +236,10 @@ class H(BaseHTTPRequestHandler):
         elif path.startswith('/arrivals/') and path.endswith('.json') and path[10:-5] in R.STOPS:
             body, ct = json.dumps(arrivals_cached()[path[10:-5]], ensure_ascii=False).encode(), 'application/json; charset=utf-8'
         else: self.send_error(404); return
-        self.send_response(200); self.send_header('Content-Type', ct); self.send_header('Content-Length', str(len(body))); self.send_header('Cache-Control', 'no-cache'); self.end_headers()
-        if not head: self.wfile.write(body)
+        try:
+            self.send_response(200); self.send_header('Content-Type', ct); self.send_header('Content-Length', str(len(body))); self.send_header('Cache-Control', 'no-cache'); self.end_headers()
+            if not head: self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError): pass       # the reader went away
     def log_message(self, *a): pass
 
 def load_model():
