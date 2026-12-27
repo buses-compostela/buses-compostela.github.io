@@ -307,7 +307,7 @@ def trips(day, since=0):
 ABLATIONS = {'full model': {}, 'without recent runs (live)': dict(k_live=None), 'without city-wide factor': dict(beta=0), 'without time of day': dict(hour=None),
              'history only (no live, no city)': dict(k_live=None, beta=0), 'timetable segment times only': dict(k=1e9, k_live=None, beta=0),
              'distance prior instead of timetable': dict(prior='dist'), 'half blend with constant delay': dict(alpha=0.5)}
-OPTIONS = {'no trips without a bus': dict(pretrip=False)}
+OPTIONS = {'no trips without a bus': dict(pretrip=False), 'departures do not wait for a bus': dict(turn=False)}
 
 def jitter(rows, src):
     """Median, over arrivals with 3 or more predictions made in their last 10 minutes, of the range of the predicted times."""

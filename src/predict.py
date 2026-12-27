@@ -13,6 +13,8 @@ from earlier days of the same kind (Monday to Friday, Saturday, Sunday and holid
 time than usual, and before the first runs of the day nothing else says so. A bus on the road arrives at a stop after
 the sum of T ahead of it; the published time is alpha times that plus (1 - alpha) times the timetable plus the current delay. A bus
 waiting at its first stop leaves at max(departure + late, now + ready). Durations only come from fixes already received.
+soonest() gives the earliest a bus can be at each stop: every segment in the 25% quantile of its durations (a late bus takes less
+than the median: line 9's bus left 5.5 min late on 2026-12-22 and arrived on time, in 24 min for the usual 27 to 31).
 
 Model: add fixes with fix() in the order they arrive, ask times() for a trip. State is bounded: HISTORY durations per segment."""
 import bisect, collections, json, math, os, statistics
@@ -69,6 +71,7 @@ class Model:
         bisect.insort(v, (t, dur))
         if len(v) > HISTORY: del v[0]
         self.med.pop(seg, None)
+        if getattr(self, 'qk', None): self.qk.pop(seg, None)
         self.recent.append((t, dur, expected))
         f = self.fit
         f[0] += 1; f[1] += length; f[2] += dur; f[3] += length * length; f[4] += length * dur
@@ -174,6 +177,36 @@ class Model:
             out[j] = a * out[j] + (1 - a) * (midnight + sched[i] + base)
         for j in range(1, len(out)): out[j] = max(out[j], out[j - 1])
         return nxt, out
+
+    def quick(self, seg, q):
+        """The q-quantile of the segment's durations over their median: how much less than usual a bus in a hurry takes. With
+        under 20 runs, the median of that ratio over the other segments."""
+        c = getattr(self, 'qk', None)
+        if c is None: c = self.qk = {}
+        r = c.get(seg, {}).get(q, 0)
+        if r == 0:
+            v = self.obs.get(seg)
+            if v and len(v) >= 20: d = sorted(x for _, x in v); r = d[int(q * (len(d) - 1))] / statistics.median(d)
+            else: r = None
+            c.setdefault(seg, {})[q] = r
+        if r is not None: return r
+        g = getattr(self, 'qk_all', None)
+        if g is None or g[0] != q or self.fit[0] - g[1] > 5000:
+            rs = [x for x in (self.quick(s, q) for s, v in list(self.obs.items()) if len(v) >= 20) if x is not None]
+            g = self.qk_all = (q, self.fit[0], statistics.median(rs) if rs else 0.8)
+        return g[2]
+
+    def soonest(self, stops, progress, sched, prog, t, now, q):
+        """The earliest a bus at progress prog at time t can be at each stop from there on: every segment at the pace of quick()."""
+        nxt = next((i for i, m in enumerate(progress) if m >= prog - 30), len(progress) - 1)
+        out = []
+        for i in range(nxt, len(stops)):
+            if i:
+                length = progress[i] - progress[i - 1]; seg = (stops[i - 1], stops[i])
+                share = 1.0 if i > nxt else max(0.0, min(1.0, (progress[i] - prog) / length)) if length > 0 else 0.0
+                t += share * self.duration(seg, length, sched[i] - sched[i - 1], now, at=t) * self.quick(seg, q)
+            out.append(t)
+        return out
 
     def load(self, rows):
         """Recorded fixes of earlier days (dicts as in rec/vehicles-*.jsonl), in file order."""

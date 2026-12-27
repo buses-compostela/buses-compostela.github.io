@@ -5,8 +5,10 @@ same code.
 - A trip without a bus yet, leaving within HORIZON: it leaves on time plus the usual start delay, or about now when that has passed
   (in ABSENT s when no bus of the line is near the first stop).
   GRACE s after the timetable its first stop goes back to the timetable, and LINGER s after it the other stops do.
+  No stop of it is reached before a bus of the line can be there: see forecast() and previous().
 
-Tried on 2026-12-21 and -22 without a measurable gain: bounding a departure by the arrival of the bus expected to make it."""
+Worse than that (2026-12-27): moving the whole trip by the delay its bus is expected to arrive with. A bus that leaves late makes up
+time on the way, so later stops were put too late (+2.1 to +2.9 s for riders on 2026-12-22)."""
 import bisect, collections, math
 from datetime import datetime, timedelta
 import gtfs as R, shapes as SH, tracker as T
@@ -17,6 +19,10 @@ GRACE = 600          # s: 90% of the departures seen left within 4 to 8 min (dep
 ABSENT = 180         # s: with no bus of the line near its first stop, a trip leaves no sooner than this from now
 NEAR = 150           # m
 LINGER = 1200        # s: later stops keep an overdue trip until then (fixed 2026-12-22, judged on 2026-12-23)
+TURN = 60            # s from the end of a trip to the departure of the bus's next one
+END = 300            # m from the end of a trip to the first stop of the next one
+SLACK, WAIT = 180, 2400      # s: the timetable may have a bus leave before it arrives (line 1: by 2 min), or wait this long
+QUICK = 0.25         # the pace of a bus in a hurry: this quantile of each segment's times (predict.Model.soonest)
 
 Bus = collections.namedtuple('Bus', 'id line tray fix trip delay status prog hdg')      # fix: (t, lat, lon, km/h); trip may be None
 Forecast = collections.namedtuple('Forecast', 'bus nxt delays day')  # bus None: not running yet. delays: s, at stop nxt and each later
@@ -64,7 +70,7 @@ def departures(now):
         out += _days[day]
     return out
 
-def forecast(model, bs, now, pretrip=True):
+def forecast(model, bs, now, pretrip=True, turn=True):
     """{trip: Forecast}"""
     out = {}
     for b in sorted(bs, key=lambda b: b.fix[0]):       # should two buses share a trip, the latest position wins
@@ -72,14 +78,58 @@ def forecast(model, bs, now, pretrip=True):
             out[b.trip] = Forecast(b, *running_delays(model, b, now), midnight(b.fix[0]))
     if model is None or not pretrip: return out
     left = {b.trip for b in bs if b.trip and b.prog > T.START_M}       # also of buses that stopped reporting
-    for t, tid, d0 in departures(now):
+    deps = sorted(departures(now)); before = previous(deps) if turn else {}
+    # Each line's buses, with where and when each can start another trip at the earliest: TURN s after the end of its trip at the
+    # pace of a bus in a hurry; a bus without a trip, where it stands, now.
+    pool = collections.defaultdict(list)
+    if turn:
+        for tid, f in out.items():
+            P, sched = T.trip_prog(tid); b = f.bus
+            t0, m = (max(f.day + sched[0], now), 0.0) if b.status == 'layover' or b.prog < P[0] + 40 else (b.fix[0], b.prog)
+            pool[b.line].append([model.soonest([s for s, _ in R.ST[tid]], P, sched, m, t0, now, QUICK)[-1] + TURN, T.xy(*R.STOPS[R.ST[tid][-1][0]])])
+        for b in bs:
+            if not b.trip and now - b.fix[0] < LINGER: pool[b.line].append([now, T.xy(b.fix[1], b.fix[2])])
+    held = set(out)        # trips with a bus, and below those that were given one
+    for t, tid, d0 in deps:
         if tid in out or tid in left or not now - LINGER <= t <= now + HORIZON: continue
-        P, sched = T.trip_prog(tid)
-        _, times = model.times([s for s, _ in R.ST[tid]], P, sched, 0.0, now, d0, 0.0, True, now,
-                               ABSENT if t < now + ABSENT and not standing(bs, tid, now) else None)
+        P, sched = T.trip_prog(tid); ids = [s for s, _ in R.ST[tid]]
+        _, times = model.times(ids, P, sched, 0.0, now, d0, 0.0, True, now, ABSENT if t < now + ABSENT and not standing(bs, tid, now) else None)
+        # No stop is reached before a bus can be there. The departures of a line are served in order by its buses on their way to
+        # the terminal: a trip that follows another one in the timetable (previous(); the others start with a bus from the depot)
+        # takes the bus that can be at its first stop soonest, which is then busy until the trip ends. Its times move only when
+        # the trip before it has a bus, and only up to the earliest possible ones: a bus that leaves late makes up time on the way.
+        # On 2026-12-26 line 1's 19:00 from Hospital Clínico left at 19:13, when its bus arrived; the feed had said "in 6 min"
+        # at the next stop for 14 min.
+        c = min((c for c in pool[tid.split('_')[0]] if math.dist(c[1], T.xy(*R.STOPS[ids[0]])) <= END), default=None) if tid in before else None
+        if c:
+            soon = model.soonest(ids, P, sched, 0.0, max(d0 + sched[0], now, c[0]), now, QUICK)
+            if before[tid] in held: times = [max(x, y) for x, y in zip(times, soon)]; held.add(tid)
+            c[0], c[1] = soon[-1] + TURN, T.xy(*R.STOPS[ids[-1]])
         nxt = int(t < now - GRACE)       # long overdue: the first stop goes back to the timetable
         out[tid] = Forecast(None, nxt, [x - d0 - sched[i] for i, x in enumerate(times)][nxt:], d0)
     return out
+
+_before = {}
+def previous(deps):
+    """{trip: the trip its bus runs before it}, read from the timetable: a trip of the line that ends within END m of where this one
+    starts, from SLACK s after its departure to WAIT s before it. Each trip is followed by one trip: the pairs with the shortest
+    wait first. A trip left without a pair starts with a bus from the depot. deps: departures(), sorted."""
+    key = tuple(sorted({d0 for _, _, d0 in deps}))
+    if key not in _before:
+        _before.clear(); by = collections.defaultdict(list)
+        for t, tid, d0 in deps:
+            seq = R.ST[tid]; by[tid.split('_')[0]].append((d0 + seq[-1][1], t, tid, T.xy(*R.STOPS[seq[0][0]]), T.xy(*R.STOPS[seq[-1][0]])))
+        pairs = []
+        for v in by.values():
+            v.sort(); ends = [a[0] for a in v]
+            for _, t, tid, x0, _ in v:
+                for a in v[bisect.bisect_left(ends, t - WAIT):bisect.bisect_right(ends, t + SLACK)]:
+                    if a[2] != tid and math.dist(a[4], x0) <= END: pairs.append((t - a[0], a[0], a[2], tid))
+        nxt, prv = {}, {}
+        for _, _, a, d in sorted(pairs):
+            if a not in nxt and d not in prv: nxt[a] = d; prv[d] = a
+        _before[key] = prv
+    return _before[key]
 
 # Missing a bus is worse than waiting a minute for it, and a close bus can suddenly be quick. So the trip updates say up to a minute less
 # for buses 2 to 5 min away. Never under 2 min because of this: Transitous reads us 40 to 100 s late and drops a trip whose minute is over.
