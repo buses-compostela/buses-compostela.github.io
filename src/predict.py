@@ -36,9 +36,9 @@ HOLIDAYS = holidays()
 def kind(d): return 2 if d.date().isoformat() in HOLIDAYS else max(0, d.weekday() - 4)      # 0 Monday to Friday, 1 Saturday, 2 Sunday or holiday
 
 class Model:
-    def __init__(self, shapes, stops, params=None):
-        self.stops, self.p = stops, dict(P, **(params or {}))
-        self.chainer = Chainer(shapes)
+    def __init__(self, stops, params=None):
+        self.stops, self.p = stops, dict(P, **(params or {}))      # stops: arrivals.route_stops()
+        self.chainer = Chainer()
         self.obs = collections.defaultdict(list)     # (stop a, stop b) -> [(end time, duration)], by end time
         self.med = {}
         self.recent = collections.deque()            # (end time, duration, expected then) over the last window
@@ -46,17 +46,11 @@ class Model:
         self.a, self.b = 15.0, 0.15                  # prior s and s/m until there is data (about 24 km/h plus 15 s)
 
     def __getstate__(self):
-        """Everything learned, without the feed's shapes and stops: attach() puts the current ones back."""
-        d = {k: v for k, v in dict(self.__dict__, stops=None).items() if k != 'usual'}      # usual is rebuilt from obs
-        d['chainer'] = dict(self.chainer.__dict__, shapes=None)
-        return d
+        """Everything learned, without the feed's stops: attach() puts the current ones back."""
+        return {k: v for k, v in dict(self.__dict__, stops=None).items() if k != 'usual'}      # usual is rebuilt from obs
 
-    def __setstate__(self, d):
-        ch = Chainer(None); ch.__dict__.update(d.pop('chainer'))
-        self.__dict__.update(d, chainer=ch)
-
-    def attach(self, shapes, stops):
-        self.chainer.shapes, self.stops = shapes, stops
+    def attach(self, stops):
+        self.stops = stops
         self.p = dict(P)
 
     def fix(self, line, tray, t, lat, lon, spd_kmh):

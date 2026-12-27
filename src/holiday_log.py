@@ -35,7 +35,7 @@ def main(day):
     seen = collections.defaultdict(set)
     try: recs = B.rows('vehicles', day)
     except FileNotFoundError: recs = []
-    ch = B.chains(recs, B.SHAPES)
+    ch = B.chains(recs)
     for key, cs in ch.items():
         for c in cs:
             if c[-1][1] - c[0][1] < 1000: continue

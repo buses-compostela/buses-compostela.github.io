@@ -1,0 +1,4 @@
+# For the realtime scripts (src/rt_live.py, src/check_rt.py); the versions the server runs, on Python 3.12.
+# Everything else uses the standard library only.
+gtfs-realtime-bindings==3.0.0
+protobuf==7.37.1

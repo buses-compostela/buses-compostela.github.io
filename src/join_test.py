@@ -7,12 +7,12 @@ import arrivals as A, bench as B
 
 name = lambda p: (p[0], p[3], p[4])
 for day in sys.argv[1:]:
-    runs, rnd = A.chains(B.rows('vehicles', day), B.SHAPES), random.Random(1)
+    runs, rnd = A.chains(B.rows('vehicles', day)), random.Random(1)
     for hidden in (120, 300, 480):
         right = wrong = apart = 0
         for _ in range(5):
             for (line, tray), cs in runs.items():
-                length, pieces, cuts = B.SHAPES[tray][-1][2], [], []
+                length, pieces, cuts = B.SH.length(tray), [], []
                 for c in cs:
                     if rnd.random() < .25 and c[-1][0] - c[0][0] > hidden + 300:
                         s = rnd.uniform(c[0][0] + 100, c[-1][0] - hidden - 100)

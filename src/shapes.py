@@ -1,5 +1,9 @@
-"""Route shapes per trayecto: data/shapes/ when it exists (the build), else shapes.txt of out/gtfs.zip (the realtime server,
-which then uses exactly the shapes of the feed it serves).
+"""Route shapes per trayecto, and all geometry on them: one flat frame in meters (xy), the closest point of a shape (nearest), every
+place where a shape passes a position (visits), and the progress of stops along a shape (stop_progress). The tracker, the truth
+(arrivals.py) and the build all measure with these.
+
+The shapes are data/shapes/ when it exists (the build), else shapes.txt of out/gtfs.zip (the realtime server, which then uses exactly
+the shapes of the feed it serves).
 
 Corrections: gtfs_parts/shapes/<trayecto>.json ({"points": [[lat, lon], ...], "api_md5": md5 of the data/shapes file it corrects,
 "changed": [[from m, to m], ...] of the API shape, "note": ...}) replaces the API shape in the build while the API shape is the one

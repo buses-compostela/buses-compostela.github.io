@@ -4,8 +4,7 @@ has learned. Usage: bench_page.py 'DAY|FROM_HOUR-TO_HOUR|LABEL|NOTE' ... (NOTE: 
 import collections, concurrent.futures, json, os, statistics, sys
 from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import bench as B, predict as P
-from arrivals import KX, KY
+import bench as B, predict as P, shapes as SH
 
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'site', 'bench', 'data.json')
 SRC = ['app', 'current', 'new', 'timetable']
@@ -39,7 +38,7 @@ def ablation(job):
 
 def segments(day):
     """Every learned segment after replaying a day's stream, with its geometry."""
-    m = P.Model(B.SHAPES, B.STOPS)
+    m = P.Model(B.STOPS)
     for e in day.stream:
         if e[0] == 'obs': m.observe(*e[2:])
     geo, sched, names, lines = {}, collections.defaultdict(list), {}, collections.defaultdict(set)
@@ -57,7 +56,7 @@ def segments(day):
     for k, v in m.obs.items():
         if k not in geo or len(v) < 5: continue
         tray, a, b = geo[k]
-        pts = [[round(x / KX, 5), round(y / KY, 5)] for x, y, mm in B.SHAPES[tray] if a <= mm <= b]     # [lon, lat]
+        pts = [[round(lo, 5), round(la, 5)] for (la, lo), mm in zip(*SH.shape(tray)) if a <= mm <= b]     # [lon, lat]
         if len(pts) < 2: continue
         d = sorted(x for _, x in v); med = statistics.median(d)
         out.append(dict(a=names.get(k[0], k[0]), b=names.get(k[1], k[1]), len=round(b - a), n=len(d), med=round(med), lo=round(d[len(d) // 5]),

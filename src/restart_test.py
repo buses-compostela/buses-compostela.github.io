@@ -11,7 +11,7 @@ H = tempfile.mkdtemp(); os.makedirs(f'{H}/rec'); os.makedirs(f'{H}/out')
 shutil.copy(f'{DATA}/out/gtfs.zip', f'{H}/out/'); shutil.copy(f'{DATA}/rec/vehicles-{prev}.jsonl', f'{H}/rec/')
 os.environ['STELA_HOME'] = H
 sys.path.insert(0, SRC)
-import forecast as F, rt_live as L, rt_server as R, tracker as T
+import forecast as F, rt_live as L, gtfs as R, tracker as T
 
 class Clock(datetime):      # load_model() takes the days before today: make "today" the tested day
     @classmethod

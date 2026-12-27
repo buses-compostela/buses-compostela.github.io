@@ -8,10 +8,10 @@ t + seconds. Error is predicted minus actual (negative: the bus came later than 
 Prints the interpolation holdout error, the share of passes each source had a prediction for, and the errors over all cases (no
 prediction counts as an infinite error) by the actual time to arrival, which is the same for both sources.
 Usage: eta_eval.py DATE [DATE ...] (files under rec/, plain or .gz), with out/gtfs.zip for shapes and stops."""
-import collections, gzip, json, os, statistics, sys, zipfile
+import collections, gzip, json, os, statistics, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from home import HOME
-from arrivals import ts, load_feed, chains, arrivals, holdout, unseen, next_pass
+from arrivals import ts, route_stops, chains, arrivals, holdout, unseen, next_pass
 BUCKETS = [(0, 2), (2, 5), (5, 10), (10, 20), (20, 60)]
 
 def lines_of(path):
@@ -29,9 +29,9 @@ def show(name, rows):
     if rows: print(f'{name:14s} {len(rows):6d} | {summary(rows, "app")} | {summary(rows, "ours")}')
 
 def main():
-    shapes, stops = load_feed(zipfile.ZipFile(f'{HOME}/out/gtfs.zip'))
+    stops = route_stops()
     for day in sys.argv[1:]:
-        ch = chains((json.loads(l) for l in lines_of(f'{HOME}/rec/vehicles-{day}.jsonl')), shapes)
+        ch = chains((json.loads(l) for l in lines_of(f'{HOME}/rec/vehicles-{day}.jsonl')))
         arr = arrivals(ch, stops)
         times = {k: [x[0] for x in v] for k, v in arr.items()}; hidden = unseen(ch, stops)
         end = max(c[-1][0] for cs in ch.values() for c in cs)

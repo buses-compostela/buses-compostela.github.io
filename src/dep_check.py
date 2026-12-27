@@ -10,7 +10,7 @@ for spec in sys.argv[1:]:
     date, hour = spec.split(':')
     hour = int(hour)
     recs = B.rows('vehicles', date)
-    arr = B.arrivals(B.chains(recs, B.SHAPES), B.STOPS)
+    arr = B.arrivals(B.chains(recs), B.STOPS)
     d = datetime.fromisoformat(f'{date}T{hour:02d}:00').replace(tzinfo=B.R.TZ)
     mid = d.replace(hour=0).timestamp()
     end = max(B.ts(r['pos_time']) for r in recs)

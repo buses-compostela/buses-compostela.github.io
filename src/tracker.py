@@ -16,9 +16,10 @@ Usage as a replay:  venv/bin/python tracker.py rec/vehicles-YYYY-MM-DD.jsonl
 import json, math, os, sys
 from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import rt_server as R
+import gtfs as R, shapes as SH
+from gtfs import trip_prog, sched_at
+from shapes import xy
 
-LAT0, LON0 = 42.88, -8.54
 LOOP_BAND = 1500   # meters at either end of a loop shape searched for the two readings (start of lap, end of lap)
 START_M = 100      # m into the trip: up to here the bus has not left
 START_SD, START_CAP = 300, 4.0   # s late at departure that cost 1, and the most a late start can cost
@@ -28,31 +29,6 @@ LATE0 = 1500   # seconds late before the delay prior starts to penalize (heavy t
 STILL, PARKED, OFF_ROUTE = 100, 300, 150   # a bus that stays within STILL m for PARKED s, over OFF_ROUTE m from its route, is parked
 VMAX = 25          # m/s along the route, as in arrivals.py
 HEADING = 45       # degrees between a moving bus's heading and its route: under it for 97% of the positions the truth chains
-KX, KY = 111320 * math.cos(math.radians(LAT0)), 110540
-def xy(lat, lon): return ((lon - LON0) * KX, (lat - LAT0) * KY)
-
-import bisect
-import shapes as SH
-_sp, _tp = {}, {}
-def trip_prog(tid):
-    """(stop progress along the trayecto shape in m, scheduled seconds) for a trip."""
-    v = _tp.get(tid)
-    if v is None:
-        seq = R.ST[tid]; tray = tid.split('_')[1]
-        key = (tray, tuple(st for st, _ in seq))
-        if key not in _sp: _sp[key] = SH.stop_progress(tray, [R.STOPS[st] for st, _ in seq])
-        v = _tp[tid] = (_sp[key], [t for _, t in seq])
-    return v
-
-def sched_at(tid, prog):
-    """(scheduled seconds at a progress, total length m): linear in progress between stops."""
-    P, T = trip_prog(tid)
-    i = bisect.bisect_right(P, prog) - 1
-    if i < 0: return T[0], P[-1]
-    if i >= len(P) - 1: return T[-1], P[-1]
-    span = P[i + 1] - P[i]
-    return (T[i] if span <= 0 else T[i] + (prog - P[i]) / span * (T[i + 1] - T[i])), P[-1]
-
 def plausible(h):
     """Limits on the delay of an accepted trip: at most 5 min early (15 min while waiting at the first stop) and 40 min late. They
     do not apply to the trip a bus was seen leaving on (Track.left): on an empty road at night a bus gains 14 min in a lap, and of

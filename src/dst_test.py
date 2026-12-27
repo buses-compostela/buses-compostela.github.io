@@ -7,11 +7,10 @@ Usage: STELA_HOME=home dst_test.py   (home/out/gtfs.zip must reach the tested da
 import os, sys
 from datetime import datetime, timedelta
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import forecast as F, predict as P, rt_server as R, tracker as T
-from arrivals import load_feed
-import zipfile
+import forecast as F, predict as P, gtfs as R, tracker as T
+from arrivals import route_stops
 
-shapes, stops = load_feed(zipfile.ZipFile(R.ZIP))
+stops = route_stops()
 end = max(c['end_date'] for c in R.CAL.values()); last = datetime.strptime(end, '%Y%m%d').date()
 d, odd, bad = datetime.now(R.TZ).date(), [], 0
 while d <= last:
@@ -28,7 +27,7 @@ for day in odd:
         seq = R.ST[tid]; prg, sched = T.trip_prog(tid); mid = len(seq) // 2; got = []
         for x in (day, other):
             wall = lambda s: datetime(x.year, x.month, x.day, s // 3600, s % 3600 // 60, s % 60, tzinfo=R.TZ).timestamp()
-            model = P.Model(shapes, stops)
+            model = P.Model(stops)
             now = wall(seq[0][1] - 600)                     # 10 min before it leaves: a trip without a bus
             f = F.forecast(model, [], now).get(tid) or F.Forecast(None, 0, [float('nan')], 0)        # not within the hour: fails below
             ok = abs(f.day + seq[0][1] + f.delays[0] - wall(seq[0][1]) - P.P['late']) < 1

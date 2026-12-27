@@ -18,18 +18,18 @@ The truth never uses the tracker or the predictions: it comes from the recorded 
 Usage: bench.py prepare DAY [--history DAY ...] | tune DAY FROM_HOUR | run DAY [DAY ...] [--since HOUR] [--save FILE]
        bench.py compare FILE_BEFORE FILE_AFTER      (paired, the same cases, with a confidence interval)
        bench.py cv DAY:FROM-TO [DAY:FROM-TO ...]    (settings chosen without the block or day they are scored on)"""
-import bisect, collections, concurrent.futures, gzip, json, math, os, pickle, random, sys, zipfile
+import bisect, collections, concurrent.futures, gzip, json, math, os, pickle, random, sys
 from datetime import datetime, timedelta
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from home import HOME
-from arrivals import KX, KY, ts, load_feed, chains, arrivals, passes, unseen, next_pass
-import forecast as F, predict as P, rt_server as R, tracker as T
+from arrivals import ts, route_stops, chains, arrivals, passes, unseen, next_pass
+import forecast as F, predict as P, gtfs as R, shapes as SH, tracker as T
 from forecast import midnight
 
 # Days looked at while choosing settings or designing the method. Scores on them are not evidence: judge on later days.
 SEEN_DAYS = {'2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26'}     # the last two: tracker.parked
 
-SHAPES, STOPS = load_feed(zipfile.ZipFile(f'{HOME}/out/gtfs.zip'))
+STOPS = route_stops()
 
 def rows(name, day):
     p = f'{HOME}/rec/{name}-{day}.jsonl'
@@ -37,7 +37,7 @@ def rows(name, day):
 
 class Recorder(P.Model):
     """A model that writes its observations to a stream."""
-    def __init__(self, out): super().__init__(SHAPES, STOPS); self.out, self.now = out, 0
+    def __init__(self, out): super().__init__(STOPS); self.out, self.now = out, 0
     def observe(self, seg, t, dur, length):
         self.out.append(('obs', self.now, seg, t, dur, length)); super().observe(seg, t, dur, length)
 
@@ -93,7 +93,7 @@ def prepare(day, history):
 class Truth:
     """What the buses of a day did, from all its fixes (only used for scoring)."""
     def __init__(self, day):
-        self.runs = [(key, c) for key, cs in chains(rows('vehicles', day), SHAPES).items() for c in cs]
+        self.runs = [(key, c) for key, cs in chains(rows('vehicles', day)).items() for c in cs]
         by_key = collections.defaultdict(list)
         for key, c in self.runs: by_key[key].append(c)
         self.first = {(S[0][0], k[0]) for k, S in STOPS.items()}
@@ -122,13 +122,13 @@ class Truth:
 
     def run_of(self, line, fix):
         """(run, progress) of a tracker's bus, by its last fix."""
-        return self.at.get((line, fix[0], round(fix[2] * KX), round(fix[1] * KY)), (None, None))
+        return self.at.get((line, fix[0], *map(round, SH.xy(fix[1], fix[2]))), (None, None))
 
     def run_passing(self, k, t): return next((n for x, n in self.passes[k] if abs(x - t) < 1), None)
 
 def rides_truth(stream, day):
     """Replays the chainer of prepare() to give each sampled position the later passes of the same chain."""
-    rec = P.Model(SHAPES, STOPS)
+    rec = P.Model(STOPS)
     polls = collections.defaultdict(list)
     for r in rows('vehicles', day): polls[r['poll']].append(r)
     seen, n, out, later = set(), 0, [], collections.defaultdict(list)
@@ -167,7 +167,7 @@ def next_buses(fc, want, now, first):
 def run(day, params=None, since=0, rides=True, until=24, starts=False, **options):
     """Predictions of one day with the given model parameters. Returns (stop rows, ride rows). starts: also ask about every first stop of
     a route (rows with extra=True, no app); the app was asked about 50 stops, of which few are first stops."""
-    model = P.Model(SHAPES, STOPS, params)
+    model = P.Model(STOPS, params)
     t0 = midnight(next(e[1] for e in day.stream if e[0] == 'query')) + since * 3600
     t1 = t0 + (until - since) * 3600
     live_started = False

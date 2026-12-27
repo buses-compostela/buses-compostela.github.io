@@ -46,7 +46,7 @@ A GitHub Actions workflow (`.github/workflows/update.yml`) runs every day at 13:
 
 The realtime server checks for a new zip every 15 minutes and restarts with it (`deploy/`). Trip ids are line, trayecto, and API service id, so they change only when the API's timetables do.
 
-Locally (`gtfs-realtime-bindings` is needed for the realtime scripts only):
+Locally (`pip install -r requirements.txt` is needed for the realtime scripts only):
 
 ```
 python src/update.py            # --full rescans every date and service (about 2 hours)

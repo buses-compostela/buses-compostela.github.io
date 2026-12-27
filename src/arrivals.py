@@ -1,18 +1,19 @@
 """When buses passed each stop, rebuilt from recorded positions and the route shapes of the feed. A pass counts whether or not the
 bus stopped.
 
-The API has no vehicle id, so fixes of one line and trayecto are chained by progress along the shape: a fix extends the chain whose
-speed best predicts its progress. Between two fixes of a chain (at most MAX_GAP s apart) the time at a stop's shape_dist_traveled is
+The API has no vehicle id, so fixes of one line and trayecto are chained by progress along the shape (shapes.visits gives the places
+where the shape passes a fix): a fix extends the chain whose speed best predicts its progress. Between two fixes of a chain (at most MAX_GAP s apart) the time at a stop's shape_dist_traveled is
 interpolated with a monotone cubic through both fixes, with the reported speeds as end slopes: it reduces to constant speed when the
 speeds agree with the mean speed, and bends when the bus is leaving or approaching a standstill. A chain that begins just after a
 stop, or ends just before it, passes it at that fix. A route's first stop is timed at departure. Fixes farther than OFF m from the shape are ignored.
 
 holdout() scores the interpolation: hide each middle fix of a chain and predict when the bus reached that point."""
-import bisect, collections, csv, io, math
+import bisect, collections, math, os, sys
 from datetime import datetime
-from zoneinfo import ZoneInfo
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gtfs as G, shapes as SH
 
-TZ = ZoneInfo('Europe/Madrid')
+TZ = G.TZ
 OFF = 40          # m from the shape
 MAX_GAP = 180     # s between chained fixes
 VMAX = 25         # m/s
@@ -20,75 +21,34 @@ JOIN_GAP = 600    # s without a usable position after which two pieces are not j
 BACK = 300        # m a run may seem to go back where two pieces join
 EDGE = 60         # m: chain ends this close to a stop count as passing it
 DEP = 40          # m past the first stop: the bus has left
-KX, KY = 111320 * math.cos(math.radians(42.88)), 110540
 
 def ts(s):
     d = datetime.fromisoformat(s)
     return (d if d.tzinfo else d.replace(tzinfo=TZ)).timestamp()
 
-def load_feed(z):
-    """z: the GTFS zip. Returns shapes {tray: [(x, y, m)]} and stops {(line, tray): [(stop_id, m)]}."""
-    rd = lambda n: csv.DictReader(io.TextIOWrapper(z.open(n), encoding='utf-8'))
-    pts = collections.defaultdict(list)
-    for r in rd('shapes.txt'):
-        pts[r['shape_id']].append((int(r['shape_pt_sequence']), float(r['shape_pt_lon']) * KX, float(r['shape_pt_lat']) * KY,
-                                   float(r['shape_dist_traveled'])))
-    shapes = {k: [p[1:] for p in sorted(v)] for k, v in pts.items()}
-    trip = {r['trip_id']: (r['route_id'], r['shape_id']) for r in rd('trips.txt')}
+def route_stops():
+    """{(line, trayecto): [(stop_id, m along the shape)]} of the feed, in order."""
     stops = collections.defaultdict(set)
-    for r in rd('stop_times.txt'): stops[trip[r['trip_id']]].add((r['stop_id'], float(r['shape_dist_traveled'])))
-    return shapes, {k: sorted(v, key=lambda s: s[1]) for k, v in stops.items()}
-
-CELL = 100        # m, grid of shape pieces for project()
-_grids = {}
-
-def grid(shape):
-    g = _grids.get(id(shape))
-    if g is None or g[0] is not shape:
-        cells = collections.defaultdict(list)
-        for i, ((ax, ay, _), (bx, by, _)) in enumerate(zip(shape, shape[1:])):
-            for cx in range(int((min(ax, bx) - OFF) // CELL), int((max(ax, bx) + OFF) // CELL) + 1):
-                for cy in range(int((min(ay, by) - OFF) // CELL), int((max(ay, by) + OFF) // CELL) + 1):
-                    cells[(cx, cy)].append(i)
-        g = _grids[id(shape)] = (shape, cells)
-    return g[1]
-
-def project(shape, x, y):
-    """Progress (m) of each place where the shape passes within OFF m of (x, y): several on loops and repeated roads."""
-    out, run, last = [], None, -2
-    for i in grid(shape).get((int(x // CELL), int(y // CELL)), ()):
-        (ax, ay, am), (bx, by, bm) = shape[i], shape[i + 1]
-        dx, dy = bx - ax, by - ay
-        L = dx * dx + dy * dy
-        u = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / L)) if L else 0
-        d = math.hypot(x - ax - u * dx, y - ay - u * dy)
-        if d > OFF: continue
-        c = (d, am + u * (bm - am))
-        if run and (i != last + 1 or c[1] - run[1] > 150):      # a new visit of the shape
-            out.append(run[0]); run = None
-        if run is None: run = [c, c[1]]
-        else: run[0] = min(run[0], c)
-        last = i
-    if run: out.append(run[0])
-    return [m for _, m in out]
+    for tid, seq in G.ST.items(): stops[(G.TRIPS[tid]['route_id'], G.TRIPS[tid]['shape_id'])].update(zip((s for s, _ in seq), G.trip_prog(tid)[0]))
+    return {k: sorted(v, key=lambda s: s[1]) for k, v in stops.items()}
 
 class Chain(list):
     last = None      # (stop index, time) of its latest pass, kept by predict.Model
 
 class Chainer:
     """Chains fixes one at a time (in the order they arrive). Each chain is a list of (t, progress m, speed m/s, x, y)."""
-    def __init__(self, shapes):
-        self.shapes, self.live = shapes, collections.defaultdict(list)
+    def __init__(self):
+        self.live = collections.defaultdict(list)
         self.recent = collections.defaultdict(collections.deque)     # line -> (t, x, y, speed) of the last MAX_GAP s
 
     def add(self, line, tray, t, lat, lon, spd_kmh):
         """Returns (chain, extended): the chain the fix went to, and whether it has an earlier fix. (None, False) if off the shape."""
-        if tray not in self.shapes: return None, False
-        x, y, spd = lon * KX, lat * KY, (spd_kmh or 0) / 3.6
+        if SH.shape(tray) is None: return None, False
+        (x, y), spd = SH.xy(lat, lon), (spd_kmh or 0) / 3.6
         seen = self.recent[line]
         while seen and t - seen[0][0] > MAX_GAP: seen.popleft()
         stood = list(seen); seen.append((t, x, y, spd))
-        cand = project(self.shapes[tray], x, y)
+        cand = [m for _, m, _ in SH.visits(tray, x, y, OFF)]
         if not cand: return None, False
         live = self.live[(line, tray)] = [c for c in self.live[(line, tray)] if t - c[-1][0] <= MAX_GAP]
         best = None
@@ -103,23 +63,23 @@ class Chainer:
         if best:
             best[1].append((t, best[2], spd, x, y)); return best[1], True
         live.append(Chain([(t, cand[0], spd, x, y)]))
-        x0, y0, m0 = self.shapes[tray][0]
+        (x0, y0), m0 = SH.xys(tray)[0], 0.0
         if m0 + DEP < cand[0] <= m0 + 800:       # first seen just after leaving: find the fix where it stood at the start
             for t1, x1, y1, v1 in reversed(stood):
                 if 0 < t - t1 and math.hypot(x1 - x0, y1 - y0) <= 80:
                     live[-1].insert(0, (t1, m0, v1, x1, y1)); return live[-1], True
         return live[-1], False
 
-def chains(rows, shapes):
+def chains(rows):
     """rows: recorded fixes. Returns {(line, tray): [chain, ...]}."""
-    ch, out, seen, known = Chainer(shapes), collections.defaultdict(list), set(), set()
+    ch, out, seen, known = Chainer(), collections.defaultdict(list), set(), set()
     for r in sorted(rows, key=lambda r: r['pos_time']):
         k = (r['line'], r['tray'], r['pos_time'], r['lat'], r['lon'])
         if k in seen: continue
         seen.add(k)
         c, _ = ch.add(r['line'], r['tray'], ts(r['pos_time']), r['lat'], r['lon'], r['spd'])
         if c and id(c) not in known: known.add(id(c)); out[(r['line'], r['tray'])].append(c)
-    return {k: join(v, shapes[k[1]][-1][2]) for k, v in out.items()}
+    return {k: join(v, SH.length(k[1])) for k, v in out.items()}
 
 def join(cs, length):
     """Chaining live cuts a run in pieces when a position jumps back, leaves the shape, or is missing for a while. Looking back, the

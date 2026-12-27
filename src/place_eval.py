@@ -20,7 +20,7 @@ def real(run, now):
 
 def main():
     day, since, until = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
-    truth, model, tk = B.Truth(day), P.Model(B.SHAPES, B.STOPS), T.Tracker()
+    truth, model, tk = B.Truth(day), P.Model(B.STOPS), T.Tracker()
     for h in sys.argv[4:]: model.load(B.rows('vehicles', h))
     polls = collections.defaultdict(list)
     for r in B.rows('vehicles', day): polls[r['poll']].append(r)

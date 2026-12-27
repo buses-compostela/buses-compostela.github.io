@@ -9,7 +9,7 @@ same code.
 Tried on 2026-12-21 and -22 without a measurable gain: bounding a departure by the arrival of the bus expected to make it."""
 import bisect, collections, math
 from datetime import datetime, timedelta
-import rt_server as R, shapes as SH, tracker as T
+import gtfs as R, shapes as SH, tracker as T
 
 STALE = 180          # s without a new position: no longer a running bus
 HORIZON = 3600       # s

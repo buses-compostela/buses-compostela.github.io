@@ -15,13 +15,14 @@ Run: python rt_live.py [port]
 """
 import csv, glob, gzip, io, json, os, pickle, signal, sys, threading, time, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import api as A, forecast as F, rt_server as R, tracker as T, predict as P
-from arrivals import load_feed
+import api as A, forecast as F, gtfs as R, tracker as T, predict as P
+from arrivals import route_stops
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from google.protobuf.json_format import MessageToDict
 from google.transit import gtfs_realtime_pb2 as rt
 
+LIVE = 'https://bus.stela.gal/wp-json/timebus/v1/tiempo-real/vehiculos'      # line, trayecto, position, heading, speed, time: no trip, no bus id
 TK = T.Tracker(); LOCK = threading.Lock(); SEEN = {}; ASG = [{}]
 MODEL = None   # predict.Model, set at start up
 HISTORY_DAYS = 7
@@ -55,7 +56,7 @@ def poll_loop():
     saved = time.time()
     while not STOP.is_set():
         try:
-            req = urllib.request.Request(R.LIVE, headers={'User-Agent': R.UA})
+            req = urllib.request.Request(LIVE, headers={'User-Agent': A.UA})
             with urllib.request.urlopen(req, timeout=20) as r: vs = json.load(r)['data']['vehiculos']
             obs = []; rec = []; keys = set()
             nowd = datetime.now(R.TZ)
@@ -244,8 +245,7 @@ class H(BaseHTTPRequestHandler):
 
 def load_model():
     """The travel-time model with the segment times of the recordings of the last HISTORY_DAYS days before today."""
-    stops, shapes = feed()
-    model = P.Model(shapes, stops)
+    model = P.Model(route_stops())
     today = str(datetime.now(R.TZ).date())
     files = sorted(glob.glob(f'{R.ROOT}/rec/vehicles-*.jsonl*'))
     for f in [f for f in files if os.path.basename(f)[9:19] < today][-HISTORY_DAYS:]:
@@ -258,12 +258,8 @@ def json_lines(fh):
         try: yield json.loads(l)
         except ValueError: pass
 
-def feed():
-    shapes, stops = load_feed(zipfile.ZipFile(R.ZIP))
-    return stops, shapes
-
 # Saved state: what the tracker and the model hold, so that a restart continues where it stopped.
-STATE_VERSION, SAVE_EVERY, TRACK_HISTORY = 3, 60, 7200
+STATE_VERSION, SAVE_EVERY, TRACK_HISTORY = 4, 60, 7200
 SAVE_LOCK = threading.Lock()
 
 def state_file(): return f'{R.ROOT}/rec/state.pkl'
@@ -288,7 +284,6 @@ def restore_state(now):
         with open(state_file(), 'rb') as fh: s = pickle.load(fh)
         t = datetime.fromisoformat(s['poll'])
         if s['version'] != STATE_VERSION or (t.date() != now.date() and now.timestamp() - t.timestamp() > 900): return None
-        stops, shapes = feed()
         TK, SEEN, T.Track._n = s['tk'], s['seen'], s['tracks']
         TK.cand_cache.clear()
         for tr in TK.tracks:            # a newer feed may have dropped trips
@@ -297,7 +292,7 @@ def restore_state(now):
             for k in [k for k, e in d.items() if e and e[0] not in R.ST]: del d[k]
         ASG[0] = s['asg']
         MODEL = s['model']
-        if MODEL: MODEL.attach(shapes, stops)
+        if MODEL: MODEL.attach(route_stops())
         STATE['last_fix_poll'] = s['poll']
         return s['poll']
     except FileNotFoundError: return None
