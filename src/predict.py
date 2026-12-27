@@ -4,6 +4,7 @@ A segment is a pair of consecutive stops, shared by every line that runs it. Its
 
     hist  = (n * median of its past durations + k * prior) / (n + k) * hour
     live  = n_r / (n_r + k_live) * mean of (duration - hist) over the n_r runs of the last `window` s
+            * exp(-(s until the bus gets there) / window)
     T     = (hist + live) * city ** beta
 
 prior is the mean of the timetable's time for the segment and a + b * length fitted on the history (only the latter when the
@@ -13,6 +14,8 @@ from earlier days of the same kind (Monday to Friday, Saturday, Sunday and holid
 time than usual, and before the first runs of the day nothing else says so. A bus on the road arrives at a stop after
 the sum of T ahead of it; the published time is alpha times that plus (1 - alpha) times the timetable plus the current delay. A bus
 waiting at its first stop leaves at max(departure + late, now + ready). Durations only come from fixes already received.
+The deviations of two runs of a segment correlate by 0.13 to 0.15 when they are 15 min apart (weekdays), 0.07 to 0.10 at an hour, and 0 at two to
+three hours (2026-12-22 to -26), so a bus that gets there in 40 min keeps half of the live correction.
 soonest() gives the earliest a bus can be at each stop: every segment in the 25% quantile of its durations (a late bus takes less
 than the median: line 9's bus left 5.5 min late on 2026-12-22 and arrived on time, in 24 min for the usual 27 to 31).
 
@@ -106,6 +109,7 @@ class Model:
                 if now - t > p['window']: break
                 r.append(max(-here, min(2 * here, d - here)))
             if r and p['k_live'] is not None: live = sum(r) / (len(r) + p['k_live'])
+            if at and at > now: live *= math.exp((now - at) / p['window'])      # what slows the runs of the last hour fades: see above
         T = max(3.0, hist + live)
         return T * self.city(now) ** p['beta'] if city and p['beta'] else T
 
