@@ -3,7 +3,8 @@
 - Trip updates: every trip id is in the zip, and every stop_time_update names the stop the zip has at that stop_sequence.
 - Vehicle positions and trip updates: a vehicle on a trip has an update with the same entity id, route and start date, and the other
   way around (an update without a vehicle is a trip that has not left, id trip-...); the vehicle is near the stretch of route before its
-  next stop; and the update does not put that stop in the past, or an earlier one in the future, by more than SLACK s.
+  next stop; the update does not put that stop in the past, or an earlier one in the future, by more than SLACK s; and it has every
+  earlier stop whose timetable time is still over SLACK s ahead (readers show the timetable at a stop without an update).
 - Arrivals by stop: at ten stops, the same trips and scheduled times as the zip, and the trip updates' times.
 Usage: check_rt.py [zip_url_or_path] [folder_url_of_the_feeds] [polls, 5 s apart, default 6]. Exit code 1 if ids, stops or pairs do not
 match. The other lines are shares to compare over time: a bus on a diversion or without a recent position can miss them."""
@@ -70,6 +71,7 @@ for i in range(polls):
         if off(t, k, v.position) > NEAR: wrong[f'share: over {NEAR} m from the route before its next stop'][t] += 1
         if k < max(seq[t]) and at.get(k, 0) < -SLACK: wrong['share: next stop already passed in the update'][t] += 1
         if max((s for q, s in at.items() if q < k), default=0) > SLACK: wrong['share: passed a stop still ahead in the update'][t] += 1
+        if any(q < k and q not in at and day + s[1] - now > SLACK for q, s in seq[t].items()): wrong['share: a passed stop with its timetable time ahead is not in the update'][t] += 1
 due = collections.defaultdict(dict)        # the last trip updates by stop, to compare arrivals/STOP.json with
 for t, e in upd.items():
     day = datetime.strptime(e.trip_update.trip.start_date, '%Y%m%d').replace(tzinfo=ZoneInfo('Europe/Madrid')).timestamp()

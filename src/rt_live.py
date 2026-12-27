@@ -132,7 +132,7 @@ def build():
         u = tu.entity.add(id=f'bus-{f.bus.id}' if f.bus else f'trip-{tid}').trip_update
         t = f.bus.fix[0] if f.bus else now
         describe(u.trip, tid, f.day); u.timestamp = int(t)
-        for i, late in enumerate(f.delays, f.nxt):
+        for i, late in (*F.passed(tid, f), *enumerate(f.delays, f.nxt)):
             x = u.stop_time_update.add(stop_sequence=i + 1, stop_id=R.ST[tid][i][0])
             x.arrival.delay = x.departure.delay = int(late)
             x.arrival.time = x.departure.time = int(f.day) + R.ST[tid][i][1] + int(late)     # MOTIS cuts a delay twice, a time once
@@ -151,6 +151,7 @@ def arrivals(tu, names):
     for e in tu.entity:
         u = e.trip_update; tid = u.trip.trip_id
         for x in u.stop_time_update:
+            if x.departure.time < u.timestamp and e.id.startswith('bus-'): continue       # a stop the bus has passed (forecast.passed)
             out[x.stop_id].append({'trip_id': tid, 'start_date': u.trip.start_date, 'line': names[u.trip.route_id], 'headsign': R.TRIPS[tid]['trip_headsign'],
                                    'scheduled': x.departure.time - x.departure.delay, 'estimated': x.departure.time, 'bus': e.id.startswith('bus-')})
     for v in out.values(): v.sort(key=lambda a: a['estimated'])

@@ -145,6 +145,18 @@ def previous(deps):
         _before[key] = prv
     return _before[key]
 
+PAST = 60            # s
+
+def passed(tid, f):
+    """[(stop index, delay)]: the stops the bus is past whose timetable time is not over (PAST s of margin). They stay in the trip
+    update, as the GTFS Realtime best practices ask. A reader that gets no time for a stop keeps the timetable's there, and MOTIS
+    lets no later stop come before it: on 2026-12-27 at 14:10 a bus 17 min early was listed at 14:26 at the stop it had passed
+    and at the next 13, where the feed said 14:10 to 14:26. Their time: the timetable's with the delay at the next stop, before
+    the bus's last position."""
+    if not f.bus or not f.nxt: return []
+    sched = T.trip_prog(tid)[1]; t = f.bus.fix[0] - f.day; late = min(0.0, f.delays[0])
+    return [(i, math.floor(min(sched[i] + late, t - 1) - sched[i])) for i in range(f.nxt) if sched[i] > t - PAST]
+
 # Missing a bus is worse than waiting a minute for it, and a close bus can suddenly be quick. So the trip updates say up to a minute less
 # for buses 2 to 5 min away. Never under 2 min because of this: Transitous reads us 40 to 100 s late and drops a trip whose minute is over.
 EARLY = ((120, 120), (180, 120), (240, 180), (300, 300))       # (s to the predicted pass, s to the published one), linear in between

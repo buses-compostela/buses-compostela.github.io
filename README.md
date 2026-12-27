@@ -8,7 +8,7 @@ Unofficial GTFS and GTFS-Realtime for STELA, the urban bus network of Santiago d
 | Vehicle positions | https://manueldeprada.com/stela-gtfs-rt/vehicle-positions.pb |
 | Trip updates | https://manueldeprada.com/stela-gtfs-rt/trip-updates.pb |
 
-Both realtime feeds also exist as `.json`, and `/health` reports status. Buses report every 24 s (median), so vehicle positions are estimates of where each bus is now along its route. `vehicle-positions-raw.pb` has the last reported positions.
+Both realtime feeds also exist as `.json`, and `/health` reports status. Buses report every 24 s (median), so vehicle positions are estimates of where each bus is now along its route. `vehicle-positions-raw.pb` has the last reported positions. Trip updates keep the stops a bus has passed while their timetable time is still ahead, so that a reader does not fall back to the timetable there for a bus running early.
 
 For apps that show one stop, `https://manueldeprada.com/stela-gtfs-rt/arrivals/<stop_id>.json` lists its trip updates, soonest first, with Unix times (`scheduled`, `estimated`). `bus` is false for a trip that has not left and has no bus yet.
 
