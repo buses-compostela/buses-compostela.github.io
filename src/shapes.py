@@ -74,6 +74,42 @@ def nearest(tray, x, y, lo=0.0, hi=None, start_seg=0):
         if best is None or d < best[0]: best = (d, cum[i] + u * (cum[i + 1] - cum[i]), i)
     return best
 
+CELL = 100        # m, grid of shape segments for visits()
+_grids = {}
+
+def visits(tray, x, y, off):
+    """Every place where the shape passes within off m of (x, y), in order of progress: [(distance m, progress m, segment index)], the
+    closest point of each pass. Several on loops and where a street is used twice."""
+    _load()
+    pts, xs, cum = _shapes[tray]
+    g = _grids.get((tray, off))
+    if g is None:
+        g = _grids[(tray, off)] = {}
+        for i, ((ax, ay), (bx, by)) in enumerate(zip(xs, xs[1:])):
+            for cx in range(int((min(ax, bx) - off) // CELL), int((max(ax, bx) + off) // CELL) + 1):
+                for cy in range(int((min(ay, by) - off) // CELL), int((max(ay, by) + off) // CELL) + 1): g.setdefault((cx, cy), []).append(i)
+    out, run, last = [], None, -2
+    for i in g.get((int(x // CELL), int(y // CELL)), ()):
+        (ax, ay), (bx, by) = xs[i], xs[i + 1]
+        dx, dy = bx - ax, by - ay
+        L = dx * dx + dy * dy
+        u = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / L)) if L else 0
+        d = math.hypot(x - ax - u * dx, y - ay - u * dy)
+        if d > off: continue
+        c = (d, cum[i] + u * (cum[i + 1] - cum[i]), i)
+        if run and (i != last + 1 or c[1] - run[1] > 2 * off + 70):      # not the next segment, or longer than a pass can be: a new one
+            out.append(run[0]); run = None
+        if run is None: run = [c, c[1]]
+        else: run[0] = min(run[0], c)
+        last = i
+    if run: out.append(run[0])
+    return out
+
+def bearing(tray, i):
+    """Degrees from north of segment i of the shape."""
+    _load(); xs = _shapes[tray][1]
+    return math.degrees(math.atan2(xs[i + 1][0] - xs[i][0], xs[i + 1][1] - xs[i][1])) % 360
+
 def stop_progress(tray, coords):
     """Monotone progress (m) of an ordered list of (lat, lon) stops along the shape of tray."""
     _load()

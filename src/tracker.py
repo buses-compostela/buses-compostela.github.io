@@ -10,6 +10,7 @@ Evidence per position fix:
 - the trayecto the API reports: other trayectos are not considered,
 - how late the bus left the first stop: a cost fixed at departure.
 The other costs decay (factor 0.9 per fix). A bus parked away from its route holds no trip it would be on the road for (fits()).
+The API has no vehicle id: associate() joins positions into buses, by their movement along the route.
 Usage as a replay:  venv/bin/python tracker.py rec/vehicles-YYYY-MM-DD.jsonl
 """
 import json, math, os, sys
@@ -22,9 +23,11 @@ LOOP_BAND = 1500   # meters at either end of a loop shape searched for the two r
 START_M = 100      # m into the trip: up to here the bus has not left
 START_SD, START_CAP = 300, 4.0   # s late at departure that cost 1, and the most a late start can cost
 OTHER_ROUTE = 300  # m added to the distance between a bus and a fix that reports another trayecto
-FALLBACK = (-600, 3600)          # s early and late allowed for a bus nothing else fits
+FALLBACK = (-600, 3600)          # for a bus nothing else fits: s before a trip's departure it can have left, and s late it can run
 LATE0 = 1500   # seconds late before the delay prior starts to penalize (heavy traffic in the center on 2026-12-21)
 STILL, PARKED, OFF_ROUTE = 100, 300, 150   # a bus that stays within STILL m for PARKED s, over OFF_ROUTE m from its route, is parked
+VMAX = 25          # m/s along the route, as in arrivals.py
+HEADING = 45       # degrees between a moving bus's heading and its route: under it for 97% of the positions the truth chains
 KX, KY = 111320 * math.cos(math.radians(LAT0)), 110540
 def xy(lat, lon): return ((lon - LON0) * KX, (lat - LAT0) * KY)
 
@@ -51,7 +54,9 @@ def sched_at(tid, prog):
     return (T[i] if span <= 0 else T[i] + (prog - P[i]) / span * (T[i + 1] - T[i])), P[-1]
 
 def plausible(h):
-    """Hard limits on the delay of an accepted trip: at most 5 min early (15 min while waiting at the first stop) and 40 min late."""
+    """Limits on the delay of an accepted trip: at most 5 min early (15 min while waiting at the first stop) and 40 min late. They
+    do not apply to the trip a bus was seen leaving on (Track.left): on an empty road at night a bus gains 14 min in a lap, and of
+    the buses seen leaving, those 5 to 10 min early had the right trip 64% of the time, those over 10 min early 4% (2026-12-22 to -24)."""
     return not h.done and (-900 if h.prog < 150 else -300) <= h.delay <= 2400
 
 class Hyp:
@@ -65,6 +70,10 @@ class Track:
     hdg = None       # last reported heading, degrees
     still = None     # (t, x, y) of the first position of its standstill: every position since is within STILL m of it
     far = None       # (last position, trayectos of its candidate trips, is it over OFF_ROUTE m from all of them), for Tracker.parked
+    on = None        # (trayecto, progress m) of the last position, when the bus can be on that route there (Tracker.passes)
+    placed = None    # {trayecto: time of its last place on it}
+    waits = None     # the trip published for it while it stood at that trip's first stop
+    left = None      # the trip it left the first stop on (Tracker.assignment): no delay limit applies to it
     def __init__(s, line, tray, t, lat, lon, spd):
         Track._n += 1; s.id = Track._n
         s.line, s.tray = line, tray
@@ -92,21 +101,27 @@ class Tracker:
         return [t for t, _ in self.cand_cache[k]]
 
     def associate(self, obs, t_poll):
-        """obs: list of dicts with line, tray, t, lat, lon, spd. Greedy nearest within a gate."""
-        used = set()
+        """obs: list of dicts with line, tray, t, lat, lon, spd. The API has no vehicle id. A position continues the track whose bus
+        would be there by now, going on along its route at the reported speeds (arrivals.Chainer chains the truth the same way).
+        Any other position goes to the track with the nearest last position within a gate, as all did until 2026-12-27: then a bus
+        took the positions of another one of its line where two met, about 1,000 times a day, and each time lost its trip history."""
         pairs = []
         for oi, o in enumerate(obs):
+            x, y = xy(o['lat'], o['lon'])
+            vis = self.passes(o, o['tray'], x, y) if SH.shape(o['tray']) is not None else []
             for tr in self.tracks:
                 if tr.line != o['line'] or t_poll - tr.last[0] > 420: continue
                 dt = o['t'] - tr.last[0]
                 if dt <= 0: continue
-                d = math.hypot(*[a - b for a, b in zip(xy(o['lat'], o['lon']), xy(tr.last[1], tr.last[2]))])
+                c = self.along(o['tray'], vis, tr.on[1], dt, (tr.last[3] + o['spd']) / 7.2) if vis and tr.on and tr.on[0] == o['tray'] else None
+                if c is not None: pairs.append((0, c[0], oi, tr)); continue
+                d = math.hypot(*[a - b for a, b in zip((x, y), xy(tr.last[1], tr.last[2]))])
                 gate = 120 + (max(o['spd'], tr.last[3]) / 3.6) * dt * 1.5
-                if d <= gate: pairs.append((d + (OTHER_ROUTE if tr.tray != o['tray'] else 0), oi, tr))
-        pairs.sort(key=lambda p: p[0])
+                if d <= gate: pairs.append((1, d + (OTHER_ROUTE if tr.tray != o['tray'] else 0), oi, tr))
+        pairs.sort(key=lambda p: p[:2])
         assigned = {}
         taken = set()
-        for d, oi, tr in pairs:
+        for _, _, oi, tr in pairs:
             if oi in assigned or tr.id in taken: continue
             assigned[oi] = tr; taken.add(tr.id)
         for oi, o in enumerate(obs):
@@ -119,30 +134,63 @@ class Tracker:
         self.tracks = [t for t in self.tracks if t_poll - t.last[0] <= 900]
 
     @staticmethod
+    def passes(o, tray, x, y):
+        """Where the bus can be on the trayecto: the places where its shape passes within OFF_ROUTE m ([(m away, progress m, segment)],
+        shapes.visits), and for a moving bus only those that run the way it is heading. A bus driving to the start of its next route
+        reports that trayecto from the other side of the street; a moving bus's heading is 2 degrees from its route (median), under
+        45 for 97%, and 0 when it stands."""
+        vis = SH.visits(tray, x, y, OFF_ROUTE)
+        if o['spd'] and o.get('hdg') is not None: vis = [p for p in vis if abs((o['hdg'] - SH.bearing(tray, p[2]) + 180) % 360 - 180) <= HEADING]
+        return vis
+
+    @staticmethod
+    def along(tray, vis, m0, dt, v):
+        """Of the places a position can be on the trayecto (vis, from passes()), the one a bus at progress m0 would be at after dt s at
+        v m/s: (m between the position and the point m0 + v * dt of the route, over the uncertainty after that time; the place). None
+        when the bus can be at none: over 150 m back, or faster than VMAX. On a loop the route goes on into the next lap."""
+        reach = VMAX * dt + 150; L = SH.length(tray) if SH.is_loop(tray) else None; best = None
+        for p in vis:
+            dm = p[1] - m0
+            if L and dm < -150: dm += L
+            if -150 <= dm <= reach:
+                c = math.hypot(dm - v * dt, p[0]) / (50 + 3 * dt)
+                if best is None or c < best[0]: best = (c, p)
+        return best
+
+    @staticmethod
     def proj(tr, tray, x, y, o):
-        """Closest point on the trayecto shape, searched near the previous progress first (keeps laps of loops apart)."""
-        last = tr.lastprog.get(tray)
-        if last is None: b = SH.nearest(tray, x, y)
+        """Where the position is on the trayecto: (m from its shape, progress m). A shape can pass a place several times: a loop, a
+        street used in both directions. Of the places the bus can be at (passes()), the one it can have reached from its last place
+        is taken (arrivals.Chainer places the truth the same way), else the nearest. With none, off the route or driving against it:
+        the closest point of the shape, searched near the last place first."""
+        vis = Tracker.passes(o, tray, x, y); last = tr.lastprog.get(tray); at = (tr.placed or {}).get(tray)
+        if vis:
+            b = Tracker.along(tray, vis, last, max(1.0, o['t'] - at[0]), (at[1] + o['spd']) / 7.2) if at else None
+            b = b[1] if b else min(vis)
+        elif last is None: b = SH.nearest(tray, x, y)
         else:
             dt = max(1.0, o['t'] - tr.pts[-2][0]) if len(tr.pts) > 1 else 30.0
             b = SH.nearest(tray, x, y, lo=max(0.0, last - 300), hi=last + max(1500.0, o['spd'] / 3.6 * dt * 3))
-            if b is None or b[0] > 150:
-                g = SH.nearest(tray, x, y)
-                if b is None or g[0] < b[0] - 50: b = g
+            g = SH.nearest(tray, x, y)
+            if b is None or g[0] < b[0] - 50: b = g
         tr.lastprog[tray] = b[1]
+        if tr.placed is None: tr.placed = {}
+        tr.placed[tray] = (o['t'], o['spd'])
+        if tray == o['tray']: tr.on = (tray, b[1]) if vis else None
         return b[0], b[1]
 
     def step(self, tr, o):
         s, d = seconds_of_day(o['t'])
         x, y = xy(o['lat'], o['lon'])
         if tr.still is None or math.hypot(x - tr.still[1], y - tr.still[2]) > STILL: tr.still = (o['t'], x, y)
-        seen = set(); projs = {}
+        seen = set(); projs = {}; tr.on = None
+        if SH.shape(o['tray']) is not None: projs[o['tray']] = self.proj(tr, o['tray'], x, y, o)
         n_prev = len(tr.pts) - 1
         best_prior = min((h.cost for h in tr.hyp.values()), default=0.0)
         cands = self.candidates(tr.line, d); own = [t for t in cands if t.split('_')[1] == o['tray']]
         for tid in own or cands:       # the API names the trayecto: another one only if this has no trips today
-            seq = R.ST[tid]
-            if not (seq[0][1] - 1500 <= s <= seq[-1][1] + 1500): continue
+            seq = R.ST[tid]; left = tid == tr.left
+            if not (seq[0][1] - 1500 <= s <= seq[-1][1] + 1500 or left and s > seq[0][1]): continue
             tray = tid.split('_')[1]
             if tray not in projs: projs[tray] = self.proj(tr, tray, x, y, o)
             dist0, prog0 = projs[tray]
@@ -164,8 +212,8 @@ class Tracker:
                 delay = s - sched
                 c = min(25.0, (dist / 120.0) ** 2)
                 lo = -900 if prog < 150 else -60
-                if delay < lo: c += min(25.0, ((lo - delay) / 120.0) ** 2)
-                if delay > LATE0: c += min(25.0, ((delay - LATE0) / 450.0) ** 2)
+                if delay < lo and not left: c += min(25.0, ((lo - delay) / 120.0) ** 2)      # how early or late a bus runs says nothing
+                if delay > LATE0 and not left: c += min(25.0, ((delay - LATE0) / 450.0) ** 2)    # against the trip it was seen leaving on
                 if h is not None:
                     dt = max(1.0, o['t'] - h.t)
                     c += min(25.0, ((delay - h.delay) / (30.0 + 0.4 * dt)) ** 2)
@@ -203,11 +251,20 @@ class Tracker:
         """Bus-to-trip assignment, one bus per trip. Returns {track id: (trip, delay, anchored, margin, status)}: optimal per line,
         then relaxed delay limits for leftover buses, buses waiting linked to their next departure, and a fallback."""
         self.idle = {tr.id for tr in self.tracks if self.parked(tr)}
+        for tr in self.tracks:         # the trip a bus left on counts until it arrives, leaves that route, or stops fitting
+            h = tr.hyp.get(tr.left) if tr.left else None
+            if (h is None or h.done or h.total > self.UNMATCHED_COST or tr.tray != tr.left.split('_')[1] or not self.fits(tr, h)
+                    or h.prog >= trip_prog(tr.left)[0][-1] - START_M): tr.left = None
         out = self._hungarian()
         self._relaxed(out)
         self._layover(out)
         self._fallback(out)
-        return self._debounce(out)
+        pub = self._debounce(out)
+        for tr in self.tracks:
+            e = pub.get(tr.id); h = tr.hyp.get(e[0]) if e else None
+            if e and e[4] == 'layover' or h and h.prog <= START_M: tr.waits = e[0]
+            elif h and tr.waits == e[0] and h.anchored and e[4] != 'fallback' and tr.left is None: tr.left = e[0]
+        return pub
 
     idle = frozenset()   # ids of the parked buses, set by assignment()
 
@@ -264,17 +321,18 @@ class Tracker:
 
     def _hungarian(self):
         out, by_line, U = {}, {}, self.UNMATCHED_COST
+        ok = lambda tr, tid, h: (plausible(h) or tid == tr.left) and self.fits(tr, h)
         for tr in self.tracks:
             if tr.hyp: by_line.setdefault(tr.line, []).append(tr)
         for line, trs in by_line.items():
-            trips = sorted({tid for tr in trs for tid, h in tr.hyp.items() if plausible(h) and h.total <= U and self.fits(tr, h)})
+            trips = sorted({tid for tr in trs for tid, h in tr.hyp.items() if ok(tr, tid, h) and h.total <= U})
             if not trips: continue
             col = {t: j for j, t in enumerate(trips)}
             n, m = len(trs), len(trips) + len(trs)
             cost = [[1e6] * m for _ in range(n)]
             for i, tr in enumerate(trs):
                 for tid, h in tr.hyp.items():
-                    if tid in col and plausible(h) and self.fits(tr, h): cost[i][col[tid]] = h.total     # for this bus, not only for another
+                    if tid in col and ok(tr, tid, h): cost[i][col[tid]] = h.total     # plausible for this bus, not only for another
                 cost[i][len(trips) + i] = U
             for i, j in enumerate(hungarian(cost)):
                 if j < len(trips): out[trs[i].id] = self._entry(trs[i], trips[j])
@@ -315,7 +373,8 @@ class Tracker:
                 out[tr.id] = (best[1], max(0.0, s - best[0]), False, 0.0, 'layover')
 
     def _fallback(self, out):
-        """A bus on the road that nothing fits still gets a trip: the free one of its trayecto it is closest to in time."""
+        """A bus on the road that nothing fits still gets a trip: the free one of its trayecto it is closest to in time, of those it
+        can have left on (no more than 10 min before their departure) and is under an hour late for."""
         taken = {e[0] for e in out.values()}
         for tr in self.tracks:
             m = tr.lastprog.get(tr.tray)
@@ -325,8 +384,8 @@ class Tracker:
             if SH.nearest(tr.tray, *xy(*tr.last[1:3]))[0] > 150: continue
             for tid in self.candidates(tr.line, d):
                 if tid in taken or tid.split('_')[1] != tr.tray or (tid in tr.hyp and tr.hyp[tid].done): continue
-                delay = s - sched_at(tid, m)[0]
-                if FALLBACK[0] <= delay <= FALLBACK[1] and (best is None or abs(delay) < abs(best[1])): best = (tid, delay)
+                delay = s - sched_at(tid, m)[0]       # how early it runs has no limit, only how early it can have left
+                if FALLBACK[0] <= s - R.ST[tid][0][1] and delay <= FALLBACK[1] and (best is None or abs(delay) < abs(best[1])): best = (tid, delay)
             if best: taken.add(best[0]); out[tr.id] = (*best, False, 0.0, 'fallback')
 
 def hungarian(cost):
