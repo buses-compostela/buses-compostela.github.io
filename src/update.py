@@ -20,6 +20,14 @@ day = lambda s: date.fromisoformat(s)
 
 def bucket(key, n): return int(hashlib.md5(key.encode()).hexdigest()[:8], 16) % n
 
+def listed(active, stored, S, today):
+    """The lines to follow. The API lists the lines that run today (on a Sunday not 12, 1A, 5A, 8A), so a stored line it leaves out
+    stays while a date from today on has a timetable for it."""
+    lines = {l['codigo']: {k: l[k] for k in ('codigo', 'codigoPanel', 'nombre', 'colorFondo', 'colorTexto')} for l in active}
+    for l in stored:
+        if l['codigo'] not in lines and any(s != 'none' for d, s in S.get(l['codigo'], {}).items() if d >= today.isoformat()): lines[l['codigo']] = l
+    return sorted(lines.values(), key=lambda x: x['codigo'])
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--full', action='store_true'); ap.add_argument('--today'); ap.add_argument('--prune', action='store_true')
     a = ap.parse_args()
@@ -40,7 +48,7 @@ def main():
     notes = []
 
     # lines and stops (3 requests)
-    lines = sorted(({k: l[k] for k in ('codigo', 'codigoPanel', 'nombre', 'colorFondo', 'colorTexto')} for l in api.lines()), key=lambda x: x['codigo'])
+    lines = listed(api.lines(), store.read('lines.json', default=[]), S, today)
     if store.write(lines, 'lines.json'): notes.append('lines changed')
     if store.write({s['codigo']: [s['nombreLargo'], s['latitud'], s['longitud']] for s in api.stops()}, 'stops.json', rows=True): notes.append('stops changed')
     codes = [l['codigo'] for l in lines]
