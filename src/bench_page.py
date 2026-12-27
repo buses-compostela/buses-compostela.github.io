@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Data for the prediction benchmark page (site/bench/): bench.py scores and the segment times the model
-has learned. Usage: bench_page.py 'DAY|FROM_HOUR-TO_HOUR|LABEL|NOTE' ... (NOTE: whether the design saw this data; streams made by bench.py prepare; the last day's model is mapped)."""
+has learned. Usage: bench_page.py 'DAY|FROM_HOUR-TO_HOUR|LABEL|NOTE' ... (NOTE: whether the design saw this data; streams made by bench.py prepare; the last day's model is mapped).
+A zip drops past dates, so days can need different STELA_HOMEs: score each with --out PART.json first, then join them in order with
+bench_page.py --merge PART.json ... (the map comes from the last part)."""
 import collections, concurrent.futures, json, os, statistics, sys
 from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -64,14 +66,22 @@ def segments(day):
                         lines=sorted(panel.get(l, l) for l in lines[k]), pts=pts))
     return out
 
+def write(path, data):
+    with open(path, 'w') as fh: json.dump(data, fh, separators=(',', ':'), ensure_ascii=False)
+    print(path, f'{os.path.getsize(path) / 1e3:.0f} kB, {len(data["days"])} days, {len(data["segments"])} segments')
+
 def main():
-    specs, names = sys.argv[1:], [*B.ABLATIONS, *B.OPTIONS]
+    args, out = sys.argv[1:], OUT
+    if args[0] == '--merge':
+        parts = [json.load(open(f)) for f in args[1:]]
+        return write(OUT, dict(parts[-1], days=[d for p in parts for d in p['days']]))
+    if args[0] == '--out': out, args = args[1], args[2:]
+    specs, names = args, [*B.ABLATIONS, *B.OPTIONS]
     with concurrent.futures.ProcessPoolExecutor(max(1, min(12, (os.cpu_count() or 2) - 2))) as pool:
         segs = pool.submit(segments, B.Day(specs[-1].split('|')[0])); days = pool.map(day_data, specs)
         parts = pool.map(ablation, [(s, n) for s in specs for n in names])
         days = [dict(d, ablations={n: next(parts) for n in names}) for d in days]; segs = segs.result()
-    with open(OUT, 'w') as fh: json.dump(dict(params=P.P, days=days, segments=segs), fh, separators=(',', ':'), ensure_ascii=False)
-    print(OUT, f'{os.path.getsize(OUT) / 1e3:.0f} kB, {len(segs)} segments')
+    write(out, dict(params=P.P, days=days, segments=segs))
 
 if __name__ == '__main__':
     main()
