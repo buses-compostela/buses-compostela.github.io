@@ -16,5 +16,13 @@ need = {"agency.txt", "routes.txt", "stops.txt", "trips.txt", "stop_times.txt", 
 assert need <= set(z.namelist()), need - set(z.namelist())
 assert len(z.read("trips.txt").splitlines()) > 1000' "$new"
 mv "$new" "$cur"
+# The running server saved its state with the old zip: progress along a corrected shape and trip ids can differ. Build the state a
+# cold start would build with the new zip while that server keeps serving (rt_live.py --warm); the restart then takes it. If
+# that fails, the server restores its own state as before.
+rm -f "$D/rec/state-next.pkl"; systemctl reset-failed stela-gtfs-warm 2>/dev/null || true
+if systemd-run --quiet --wait --unit=stela-gtfs-warm -p User=stela -p Group=stela -p WorkingDirectory=$D -p Nice=15 -p CPUQuota=60% \
+     -p MemoryMax=400M -p NoNewPrivileges=true -p ProtectSystem=strict -p ProtectHome=true -p PrivateTmp=true -p RuntimeMaxSec=900 \
+     -p ReadWritePaths=$D/rec -E STELA_HOME=$D -E PYTHONDONTWRITEBYTECODE=1 "$D/venv/bin/python" "$D/rt_live.py" --warm
+then state="state built with the new zip"; else state="no state built with the new zip, the server restores its own"; fi
 systemctl restart stela-gtfs-rt.service
-echo "installed $(sha256sum "$cur" | cut -c1-12), restarted stela-gtfs-rt"
+echo "installed $(sha256sum "$cur" | cut -c1-12), $state, restarted stela-gtfs-rt"
