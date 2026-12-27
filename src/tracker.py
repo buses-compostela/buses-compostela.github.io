@@ -235,7 +235,7 @@ class Tracker:
             if h is not None and SH.is_loop(tray) and h.prog > SH.length(tray) - LOOP_BAND and prog < 0.2 * SH.length(tray):
                 h.done = True          # the lap is over and the bus has wrapped to the start: this trip is finished
                 seen.add(tid); continue
-            if h is None: h = Hyp(best_prior + (1.0 if n_prev >= 3 else 0.0) + 0.1 * c, delay, prog, o['t'])
+            if h is None: h = Hyp(max(best_prior + (1.0 if n_prev >= 3 else 0.0) + 0.1 * c, c), delay, prog, o['t'])     # its only evidence so far: at full weight
             else: h.cost = 0.9 * h.cost + 0.1 * c
             # Buses leave close to the timetable, whatever happens later. This cost is fixed at departure and does not fade.
             if prog < START_M: h.start = min(START_CAP, (max(0.0, delay - 60) / START_SD) ** 2 + (max(0.0, -delay - 600) / 600) ** 2)
