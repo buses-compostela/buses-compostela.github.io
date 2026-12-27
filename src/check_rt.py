@@ -2,7 +2,7 @@
 """Check the live feeds against a GTFS zip and against each other. Needs gtfs-realtime-bindings.
 - Trip updates: every trip id is in the zip, and every stop_time_update names the stop the zip has at that stop_sequence.
 - Vehicle positions and trip updates: a vehicle on a trip has an update with the same entity id, route and start date, and the other
-  way around (an update without a vehicle is a trip that has not left, id trip-...); the vehicle is near the stretch of route before its
+  way around (an update without a vehicle is a trip that has not left or one that is over, id trip-...); the vehicle is near the stretch of route before its
   next stop; the update does not put that stop in the past, or an earlier one in the future, by more than SLACK s; and it has every
   earlier stop whose timetable time is still over SLACK s ahead (readers show the timetable at a stop without an update).
 - Arrivals by stop: at ten stops, the same trips and scheduled times as the zip, and the trip updates' times.

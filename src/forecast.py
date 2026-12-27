@@ -21,6 +21,7 @@ ABSENT = 180         # s: with no bus of the line near its first stop, a trip le
 HOLD = 120           # s a bus stands ahead of its timetable before it is taken to wait for it (holding())
 NEAR = 150           # m
 LINGER = 1200        # s: later stops keep an overdue trip until then (fixed 2026-12-22, judged on 2026-12-23)
+RAN = 180            # s a bus held a trip on the road: the trip has left, and is over once that bus is given something else
 TURN = 60            # s from the end of a trip to the departure of the bus's next one
 END = 300            # m from the end of a trip to the first stop of the next one
 SLACK, WAIT = 180, 2400      # s: the timetable may have a bus leave before it arrives (line 1: by 2 min), or wait this long
@@ -84,13 +85,39 @@ def departures(now):
         out += _days[day]
     return out
 
-def forecast(model, bs, now, pretrip=True, turn=True):
+def finished(model, bs, out, now):
+    """{trip: Forecast} of the trips that are over: a bus ran the trip for RAN s or more (past its start, not as a fallback) and now
+    holds another trip or none. Every stop of such a trip is passed, and the trip update says so for the stops whose timetable
+    time is not over (as passed() does). Without it the trip has no update: a reader shows its timetable again where that is still
+    ahead (the bus arrived early), and the feed announced it once more as a trip without a bus when its departure was under
+    LINGER s ago. A bus that stops reporting keeps its trip: nothing is known then. A bus that takes the trip later has it again."""
+    done = model.__dict__.setdefault('ran', {})        # trip: [first, last position time of the bus on it, day, delay, bus id, over]
+    for tid, f in out.items():
+        b = f.bus
+        if b.prog > T.START_M and b.status != 'fallback':
+            r = done.get(tid)
+            if r is None or r[2] != f.day or r[4] != b.id: r = done[tid] = [b.fix[0], b.fix[0], f.day, 0.0, b.id, False]
+            r[1], r[3], r[5] = b.fix[0], f.delays[0], False
+    fresh = {b.id: b.trip for b in bs if now - b.fix[0] <= STALE}
+    res = {}
+    for tid, r in list(done.items()):
+        sched = T.trip_prog(tid)[1]
+        if now > r[2] + sched[-1] + LINGER: del done[tid]; continue        # the timetable of its last stop is long over
+        if tid in out or r[1] - r[0] < RAN: continue
+        if fresh.get(r[4], tid) != tid: r[5] = True
+        if not r[5]: continue
+        t = r[1] - r[2]; late = min(0.0, r[3]); j = next((i for i, s in enumerate(sched) if s > t - PAST), len(sched) - 1)
+        res[tid] = Forecast(None, j, [math.floor(min(s + late, t - 1) - s) for s in sched[j:]], r[2])
+    return res
+
+def forecast(model, bs, now, pretrip=True, turn=True, ran=True):
     """{trip: Forecast}"""
     out = {}
     for b in sorted(bs, key=lambda b: b.fix[0]):       # should two buses share a trip, the latest position wins
         if b.trip and now - b.fix[0] <= STALE:
             out[b.trip] = Forecast(b, *running_delays(model, b, now), midnight(b.fix[0]))
     if model is None or not pretrip: return out
+    over = finished(model, bs, out, now) if ran else {}
     left = {b.trip for b in bs if b.trip and b.prog > T.START_M}       # also of buses that stopped reporting
     deps = sorted(departures(now)); before = previous(deps) if turn else {}
     # Each line's buses, with where and when each can start another trip at the earliest: TURN s after the end of its trip at the
@@ -105,7 +132,7 @@ def forecast(model, bs, now, pretrip=True, turn=True):
             if not b.trip and now - b.fix[0] < LINGER: pool[b.line].append([now, T.xy(b.fix[1], b.fix[2])])
     held = set(out)        # trips with a bus, and below those that were given one
     for t, tid, d0 in deps:
-        if tid in out or tid in left or not now - LINGER <= t <= now + HORIZON: continue
+        if tid in out or tid in left or tid in over or not now - LINGER <= t <= now + HORIZON: continue
         P, sched = T.trip_prog(tid); ids = [s for s, _ in R.ST[tid]]
         _, times = model.times(ids, P, sched, 0.0, now, d0, 0.0, True, now, ABSENT if t < now + ABSENT and not standing(bs, tid, now) else None)
         # No stop is reached before a bus can be there. The departures of a line are served in order by its buses on their way to
@@ -121,6 +148,7 @@ def forecast(model, bs, now, pretrip=True, turn=True):
             c[0], c[1] = soon[-1] + TURN, T.xy(*R.STOPS[ids[-1]])
         nxt = int(t < now - GRACE)       # long overdue: the first stop goes back to the timetable
         out[tid] = Forecast(None, nxt, [x - d0 - sched[i] for i, x in enumerate(times)][nxt:], d0)
+    out.update(over)
     return out
 
 _before = {}

@@ -46,6 +46,7 @@ class Model:
         self.recent = collections.deque()            # (end time, duration, expected then) over the last window
         self.fit = [0, 0.0, 0.0, 0.0, 0.0]           # n, sum x, sum y, sum xx, sum xy of (length, duration)
         self.a, self.b = 15.0, 0.15                  # prior s and s/m until there is data (about 24 km/h plus 15 s)
+        self.ran = {}                                # the trips buses have been on today (forecast.finished)
 
     def __getstate__(self):
         """Everything learned, without the feed's stops: attach() puts the current ones back."""

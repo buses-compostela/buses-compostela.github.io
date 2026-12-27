@@ -103,7 +103,7 @@ const NAMES = {app: 'App', current: 'Constant delay', new: 'Our feed', timetable
 const PARTS = {'full model': 'Full method', 'without recent runs (live)': 'No runs of the last hour on each stretch', 'without city-wide factor': 'No city-wide traffic', 'without time of day': 'No time of day',
   'history only (no live, no city)': 'No live traffic at all', 'timetable segment times only': 'Timetable times between stops', 'distance prior instead of timetable': 'Distance instead of timetable where data is scarce',
   'half blend with constant delay': 'Half constant delay', 'no trips without a bus': 'No predictions before a bus starts its trip',
-  'departures do not wait for a bus': 'Departures do not wait for a bus to arrive'};
+  'departures do not wait for a bus': 'Departures do not wait for a bus to arrive', 'a trip that ran is not over': 'Trips that ran are announced again'};
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const key = s => `<span class="key" style="background:var(--${s.replace('_feed', '')})"></span>`;
