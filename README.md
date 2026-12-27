@@ -60,8 +60,9 @@ python src/bench.py prepare 2026-12-22 --history 2026-12-21 && python src/bench.
 python src/place_eval.py 2026-12-22 8 9.5 2026-12-21         # published bus positions against the real ones
 python src/eta_eval.py 2026-12-22                             # app and live predictions against passes
 STELA_HOME=. python src/restart_test.py 2026-12-22 2026-12-21  # realtime server restarts without losing buses
+STELA_HOME=. python src/listen_test.py                         # a request sent during a restart is answered
 ```
 
-The realtime server predicts from the time buses took between stops (`src/predict.py`, `src/forecast.py`), learned from the positions it records. It saves its state so that a restart continues where it stopped. `bench.py`, `eta_eval.py` and `restart_test.py` need recordings under `rec/`.
+The realtime server predicts from the time buses took between stops (`src/predict.py`, `src/forecast.py`), learned from the positions it records. It saves its state so that a restart continues where it stopped; `rt_live.py --warm` builds that state for new code while the old code still serves, and with `deploy/stela-gtfs-rt.socket` requests wait during a restart instead of failing. `bench.py`, `eta_eval.py` and `restart_test.py` need recordings under `rec/`.
 
 `gtfs_parts/` holds the fares and the holiday list.

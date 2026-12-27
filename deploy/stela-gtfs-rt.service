@@ -1,0 +1,25 @@
+[Unit]
+Description=STELA GTFS-Realtime tracker (unofficial test feed for Santiago de Compostela buses)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=stela
+Group=stela
+WorkingDirectory=/opt/stela-gtfs-rt
+Environment=STELA_HOME=/opt/stela-gtfs-rt
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/stela-gtfs-rt/venv/bin/python /opt/stela-gtfs-rt/rt_live.py 8090
+Restart=always
+RestartSec=5
+Nice=10
+CPUQuota=60%
+MemoryMax=400M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/stela-gtfs-rt/rec
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Port of the STELA GTFS-Realtime server (requests wait while the service restarts)
+
+[Socket]
+ListenStream=127.0.0.1:8090
+Backlog=128
+
+[Install]
+WantedBy=sockets.target

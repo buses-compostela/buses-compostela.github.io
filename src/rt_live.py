@@ -12,8 +12,9 @@ Endpoints: /gtfs.zip, /vehicle-positions.{pb,json}, /vehicle-positions-raw.{pb,j
 Every ETA_EVERY s a second thread asks the app API for the minutes to the next bus at ETA_STOPS stops (what the app shows) and writes
 them, with this server's own prediction for the same stop and line, to rec/eta-<date>.jsonl (scored later by eta_eval.py).
 Run: python rt_live.py [port]
+     python rt_live.py --warm     builds the state a start without saved state would build and saves it for the next start (warm())
 """
-import csv, glob, gzip, io, json, os, pickle, signal, sys, threading, time, urllib.request, zipfile
+import csv, glob, gzip, io, json, os, pickle, signal, socket, sys, threading, time, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import api as A, forecast as F, gtfs as R, tracker as T, predict as P
 from arrivals import route_stops
@@ -260,19 +261,22 @@ def json_lines(fh):
 
 # Saved state: what the tracker and the model hold, so that a restart continues where it stopped.
 STATE_VERSION, SAVE_EVERY, TRACK_HISTORY = 4, 60, 7200
+NEXT_MAX = 900      # s: an older state-next.pkl is left over from a deploy that did not finish
 SAVE_LOCK = threading.Lock()
 
 def state_file(): return f'{R.ROOT}/rec/state.pkl'
+def next_file(): return f'{R.ROOT}/rec/state-next.pkl'      # written by warm() for the code about to be installed
 
-def save_state():
+def save_state(path=None):
+    path = path or state_file()
     try:
         with SAVE_LOCK:
             with LOCK:
                 if not STATE.get('last_fix_poll'): return
                 blob = pickle.dumps(dict(version=STATE_VERSION, poll=STATE['last_fix_poll'], tk=TK, tracks=T.Track._n, asg=ASG[0],
                                          model=MODEL, seen=SEEN), protocol=pickle.HIGHEST_PROTOCOL)
-            with open(state_file() + '.tmp', 'wb') as fh: fh.write(blob)
-            os.replace(state_file() + '.tmp', state_file())
+            with open(path + '.tmp', 'wb') as fh: fh.write(blob)
+            os.replace(path + '.tmp', path)
     except Exception as e:
         print(f'state not saved: {type(e).__name__}: {e}', flush=True)
 
@@ -281,6 +285,9 @@ def restore_state(now):
     The file is written by this service only, into its own recording folder."""
     global TK, MODEL, SEEN
     try:
+        if os.path.exists(next_file()):       # built for this code while the code before it was still serving: use it once
+            if time.time() - os.path.getmtime(next_file()) < NEXT_MAX: os.replace(next_file(), state_file())
+            else: os.remove(next_file())
         with open(state_file(), 'rb') as fh: s = pickle.load(fh)
         t = datetime.fromisoformat(s['poll'])
         if s['version'] != STATE_VERSION or (t.date() != now.date() and now.timestamp() - t.timestamp() > 900): return None
@@ -342,10 +349,26 @@ def start():
     n = preload(since)
     print(f'{"restored state of " + since if since else "no saved state"}; replayed {n} fixes; ready in {time.time() - t0:.1f} s', flush=True)
 
+def warm():
+    """A new STATE_VERSION cannot take over the saved state, and building one takes minutes (172 s with 6 recorded days). deploy.sh
+    runs this with the new code while the old code still serves: the state is built from the recordings, as a start without one
+    would, and saved as state-next.pkl. The next start takes it and replays only the fixes since. Nothing is polled or served."""
+    global MODEL
+    t0 = time.time(); MODEL = load_model(); n = preload(); save_state(next_file())
+    print(f'state as of {STATE.get("last_fix_poll")} from {n} fixes of today, in {time.time() - t0:.0f} s', flush=True)
+
+def listen(server):
+    """Under systemd with deploy/stela-gtfs-rt.socket the listening socket belongs to systemd and outlives the process: requests
+    that arrive during a restart wait for the new process instead of failing. Without it the server opens its own."""
+    if os.environ.get('LISTEN_PID') == str(os.getpid()) and os.environ.get('LISTEN_FDS') == '1':
+        server.socket.close(); server.socket = socket.socket(fileno=3); server.server_address = server.socket.getsockname()
+    else: server.server_bind(); server.server_activate()
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--warm']: warm(); sys.exit(0)
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8090
     start()
-    server = ThreadingHTTPServer(('127.0.0.1', port), H)
+    server = ThreadingHTTPServer(('127.0.0.1', port), H, bind_and_activate=False); listen(server)
     def stop(*_):
         STOP.set(); threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGINT, stop)

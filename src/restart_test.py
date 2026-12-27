@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline test of rt_live.py's restart: a server stopped for 5 minutes and restored must hold the same buses and trips as one that
-ran on. Usage: STELA_HOME=home restart_test.py DAY PREVIOUS_DAY [HH:MM], with home/out/gtfs.zip and home/rec/ (not modified)."""
+ran on, and so must one that takes over a state built aside by `rt_live.py --warm`. Usage: STELA_HOME=home restart_test.py DAY PREVIOUS_DAY [HH:MM], with home/out/gtfs.zip and home/rec/ (not modified)."""
 import json, os, shutil, sys, tempfile, time
 from datetime import datetime, timedelta
 SRC, DATA = os.path.dirname(os.path.abspath(__file__)), os.environ['STELA_HOME']
@@ -36,4 +36,8 @@ print(f'restored: state {size / 1e6:.1f} MB, {n} fixes replayed in {time.time() 
 print('  against running through:', compare(ref))
 fresh(); os.remove(L.state_file()); t = time.time(); L.MODEL = L.load_model(); L.preload(now=now)
 print(f'cold start: {time.time() - t:.1f} s; against running through:', compare(ref))
+fresh(); write(stop); L.warm(); write(end)          # a deploy with a new state version: the state is built
+fresh(); t = time.time(); since = L.restore_state(now); n = L.preload(since, now)      # aside, and the next start takes it over
+print(f'state built aside (--warm): taken over with {n} fixes replayed in {time.time() - t:.2f} s; against running through:', compare(ref),
+      '' if since and not os.path.exists(L.next_file()) else 'NOT TAKEN OVER')
 shutil.rmtree(H)
