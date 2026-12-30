@@ -3,15 +3,15 @@ same code.
 
 - A trip with a bus: predict.py from the bus's position. Without a model the tracker's delay is repeated. A bus standing ahead of
   its timetable waits for it (holding()).
-- A trip without a bus yet, leaving within HORIZON: it leaves on time plus the usual start delay, or about now when that has passed
-  (in ABSENT s when no bus of the line is near the first stop).
+- A trip without a bus yet, leaving within HORIZON: it leaves as late as the line's trips did today (usual_late()), or about now
+  when that has passed (in ABSENT s when no bus of the line is near the first stop).
   GRACE s after the timetable its first stop goes back to the timetable, and LINGER s after it the other stops do.
   No stop of it is reached before a bus of the line can be there: see forecast() and previous().
 - A trip without a bus on a line that has stopped running: canceled (Quiet), a Forecast without delays.
 
 Worse than that (2026-12-27): moving the whole trip by the delay its bus is expected to arrive with (+2.1 to +2.9 s for riders on
 2026-12-22). previous() names the bus that makes the trip in about half of the weekday turnarounds."""
-import bisect, collections, math
+import bisect, collections, math, statistics
 from datetime import datetime, timedelta
 import arrivals as A, gtfs as R, shapes as SH, tracker as T
 
@@ -26,14 +26,16 @@ RAN = 180            # s a bus held a trip on the road: the trip has left, and i
 TURN = 60            # s from the end of a trip to the departure of the bus's next one
 END = 300            # m from the end of a trip to the first stop of the next one
 SLACK, WAIT = 180, 2400      # s: the timetable may have a bus leave before it arrives (line 1: by 2 min), or wait this long
+EARLY_ON = 2000      # m into a trip: the delay of a bus first seen on it before this is how late it left
+TODAY, FEW = 0.7, 4  # weight of the line's lateness today, and the trips today at which half of that weight counts
 QUICK = 0.25         # the pace of a bus in a hurry: this quantile of each segment's times (predict.Model.soonest)
 
-Bus = collections.namedtuple('Bus', 'id line tray fix trip delay status prog hdg still', defaults=(0.0,))
-# fix: (t, lat, lon, km/h); trip may be None; still: s the bus has stood within tracker.STILL m
+Bus = collections.namedtuple('Bus', 'id line tray fix trip delay status prog hdg still pace', defaults=(0.0, None))
+# fix: (t, lat, lon, km/h); trip may be None; still: s the bus has stood within tracker.STILL m; pace: predict.Model.pace()
 Forecast = collections.namedtuple('Forecast', 'bus nxt delays day')  # bus None: not running yet. delays: s, at stop nxt and each later
 # one. day: POSIX time of the midnight that starts the trip's service day
 
-def buses(tk, asg):
+def buses(tk, asg, model=None):
     """Every bus the tracker remembers, also those without a recent position."""
     out = []
     for tr in tk.tracks:
@@ -41,7 +43,8 @@ def buses(tk, asg):
         h = tr.hyp.get(a[0]) if a and a[4] != 'fallback' else None
         # a fallback trip, and one still published after the tracker dropped its history, take the bus's own progress (a layover: 0)
         prog = h.prog if h else tr.lastprog.get(a[0].split('_')[1], 0.0) if a and a[4] != 'layover' else 0.0
-        out.append(Bus(tr.id, tr.line, tr.tray, tr.last, a and a[0], a and a[1], a and a[4], prog, tr.hdg, tr.last[0] - tr.still[0] if tr.still else 0.0))
+        out.append(Bus(tr.id, tr.line, tr.tray, tr.last, a and a[0], a and a[1], a and a[4], prog, tr.hdg, tr.last[0] - tr.still[0] if tr.still else 0.0,
+                       model.pace(tr.line, tr.tray, tr.last[0]) if model else None))
     return out
 
 def midnight(t):
@@ -63,7 +66,7 @@ def running_delays(model, b, now):
         nxt = next((i for i, m in enumerate(P) if m >= b.prog - 30), len(P) - 1)
         return nxt, [b.delay] * (len(P) - nxt)
     d0 = midnight(b.fix[0]); wait = holding(model, b, P, d0)
-    nxt, times = model.times([s for s, _ in R.ST[b.trip]], P, sched, b.prog, b.fix[0], d0, b.delay, b.status == 'layover', now)
+    nxt, times = model.times([s for s, _ in R.ST[b.trip]], P, sched, b.prog, b.fix[0], d0, b.delay, b.status == 'layover', now, pace=None if wait else b.pace)
     times = [t + wait for t in times]
     if nxt == 1 and not b.fix[3] and b.prog < P[0] + A.LEFT:       # it stands just past its first stop: it has not left (arrivals.left)
         nxt, times = 0, [min(times[0], max(d0 + sched[0] + model.p['late'], now + model.p['ready'])), *times]
@@ -111,6 +114,23 @@ def finished(model, bs, out, now):
         res[tid] = Forecast(None, j, [math.floor(min(s + late, t - 1) - s) for s in sched[j:]], r[2])
     return res
 
+def began(model, out, now):
+    """Remembers in the model how late the trips of the day left: {trip: [day, bus id, first and last position time of the bus on it,
+    delay when first seen on the road]}, for buses first seen in its first EARLY_ON m. As in finished(), RAN s on it make it a run."""
+    v = model.__dict__.setdefault('began', {})
+    for tid in [t for t, r in v.items() if r[0] < midnight(now)]: del v[tid]
+    for tid, f in out.items():
+        b = f.bus; r = v.get(tid)
+        if r and r[:2] == [f.day, b.id]: r[3] = b.fix[0]
+        elif T.START_M < b.prog < EARLY_ON and b.status != 'fallback': v[tid] = [f.day, b.id, b.fix[0], b.fix[0], b.delay]
+
+def usual_late(model, line, day):
+    """s after the timetable that a trip of the line leaves: the median of its trips today, drawn to P['late'], and never less than that.
+    A line that runs late does so for hours. Another line's lateness, all lines' together, or a larger constant did not help riders on every
+    day of 2026-12-22 to -26."""
+    x = [r[4] for tid, r in model.began.items() if tid.split('_')[0] == line and r[0] == day and r[3] - r[2] >= RAN]; late = model.p['late']
+    return max(late, late + TODAY * len(x) / (len(x) + FEW) * (statistics.median(x) - late)) if x else late
+
 def forecast(model, bs, now, pretrip=True, turn=True, ran=True, quiet=True):
     """{trip: Forecast}. A canceled trip has no delays."""
     out = {}
@@ -119,6 +139,7 @@ def forecast(model, bs, now, pretrip=True, turn=True, ran=True, quiet=True):
             out[b.trip] = Forecast(b, *running_delays(model, b, now), midnight(b.fix[0]))
     if model is None or not pretrip: return out
     over = finished(model, bs, out, now) if ran else {}
+    began(model, out, now); lates = {}
     left = {b.trip for b in bs if b.trip and b.prog > T.START_M}       # also of buses that stopped reporting
     deps = sorted(departures(now)); before = previous(deps) if turn else {}
     # Each line's buses, with where and when each can start another trip at the earliest: TURN s after the end of its trip at the
@@ -134,8 +155,9 @@ def forecast(model, bs, now, pretrip=True, turn=True, ran=True, quiet=True):
     held = set(out)        # trips with a bus, and below those that were given one
     for t, tid, d0 in deps:
         if tid in out or tid in left or tid in over or not now - LINGER <= t <= now + HORIZON: continue
-        P, sched = T.trip_prog(tid); ids = [s for s, _ in R.ST[tid]]
-        _, times = model.times(ids, P, sched, 0.0, now, d0, 0.0, True, now, ABSENT if t < now + ABSENT and not standing(bs, tid, now) else None)
+        P, sched = T.trip_prog(tid); ids = [s for s, _ in R.ST[tid]]; k = (tid.split('_')[0], d0)
+        if k not in lates: lates[k] = usual_late(model, *k)
+        _, times = model.times(ids, P, sched, 0.0, now, d0, 0.0, True, now, ABSENT if t < now + ABSENT and not standing(bs, tid, now) else None, lates[k])
         # No stop is reached before a bus can be there. The departures of a line are served in order by its buses on their way to
         # the terminal: a trip that follows another one in the timetable (previous(); the others start with a bus from the depot)
         # takes the bus that can be at its first stop soonest, which is then busy until the trip ends. Its times move only when

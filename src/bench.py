@@ -27,7 +27,7 @@ import forecast as F, predict as P, gtfs as R, shapes as SH, tracker as T
 from forecast import midnight
 
 # Days looked at while choosing settings or designing the method. Scores on them are not evidence: judge on later days.
-SEEN_DAYS = {'2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27'}     # Dec 25 and 26: tracker.parked; Dec 27: the changes of 2026-12-28
+SEEN_DAYS = {'2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28'}     # Dec 25 and 26: tracker.parked; Dec 27: the changes of 2026-12-28
 
 STOPS = route_stops()
 
@@ -86,7 +86,7 @@ def prepare(day, history):
         else:
             # Every line at every stop asked about that day. The log has only the ones somebody had an answer for.
             q = [app[key].get(k) or dict(stop=k[0], line=k[1], op_min=None, op_time=None, ours_s=None) for k in asked]
-            stream.append(('query', now, F.buses(tk, asg), q))
+            stream.append(('query', now, F.buses(tk, asg, rec), q))
     with open(f'{HOME}/bench-{day}.pkl', 'wb') as fh: pickle.dump(stream, fh)
     print(day, {k: sum(e[0] == k for e in stream) for k in ('obs', 'query', 'ride')})
 

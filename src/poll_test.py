@@ -20,8 +20,8 @@ assert L.read(vs, now)[:3] == ([], [], [])       # nothing is new the second tim
 
 trip = next(iter(L.R.ST)); L.STATE['last_fix_poll'] = datetime.now(L.R.TZ).isoformat(timespec='seconds')
 def model(): return P.Model(L.route_stops())
-L.MODEL = model(); L.MODEL.quiet = F.Quiet(); L.MODEL.quiet.clock = 1234.0; L.MODEL.ran = {trip: [1], 'a trip of the zip before': [2]}; L.save_state()
+L.MODEL = model(); L.MODEL.quiet = F.Quiet(); L.MODEL.quiet.clock = 1234.0; L.MODEL.began = {trip: [3]}; L.MODEL.ran = {trip: [1], 'a trip of the zip before': [2]}; L.save_state()
 L.MODEL = model(); L.save_state(L.next_file())
-assert L.restore_state(datetime.now(L.R.TZ)) and L.MODEL.quiet.clock == 1234.0 and L.MODEL.ran == {trip: [1]}, L.MODEL.__dict__.get('ran')
+assert L.restore_state(datetime.now(L.R.TZ)) and L.MODEL.quiet.clock == 1234.0 and L.MODEL.began and L.MODEL.ran == {trip: [1]}, L.MODEL.__dict__.get('ran')
 shutil.rmtree(H)
 print('passed')

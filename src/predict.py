@@ -25,7 +25,9 @@ from datetime import datetime
 from arrivals import TZ, Chainer, passes, ts
 
 # Chosen on 2026-12-21 after 19:00 (bench.py tune); 2026-12-22 was held out. hour: added on 2026-12-23 at 12:12, 8 like k, not tuned.
-P = dict(k=8, k_live=2, window=3600, beta=1.0, alpha=1.0, prior='mix', late=30, ready=45, hour=8)
+P = dict(k=8, k_live=2, window=3600, beta=1.0, alpha=1.0, prior='mix', late=30, ready=45, hour=8, pace=(0.2, 0.3))
+# pace: a bus that took x times the expected time on its last segments takes 1 + 0.2 * (x - 1) times the expected time on the stops
+# ahead, for x within 0.3 of 1 (fitted on the rides of 2026-12-22 to -25; None: off)
 HISTORY = 300
 SLOT = 1800          # s, for the time of day
 
@@ -71,7 +73,11 @@ class Model:
                     for k in range(len(c) - 2, 0, -1):
                         if c[k][0] <= t0: break
                         if not c[k][2] and any(c[k][0] - q[0] >= 60 and c[k][1] - q[1] < 30 for q in c[max(0, k - 20):k]): t0 = c[k][0]; break
-                self.observe((S[i - 1][0], S[i][0]), tp, tp - t0, S[i][1] - S[i - 1][1])
+                seg, dur, length = (S[i - 1][0], S[i][0]), tp - t0, S[i][1] - S[i - 1][1]
+                # the bus's own latest segments against what was expected of them; not the first one, where buses wait
+                if i > 1 and 0 < dur < 900: c.runs = [*(getattr(c, 'runs', None) or ())[-4:], (dur, self.duration(seg, length, None, tp))]
+                self.observe(seg, tp, dur, length)
+            else: c.runs = None
 
     def observe(self, seg, t, dur, length):
         if not (0 < dur < 900 and length / dur < 25): return
@@ -148,6 +154,13 @@ class Model:
         return dict(city=city, seg=segs, ratio={}, mean=sum(a for a, _ in city.values()) / max(1.0, sum(b for _, b in city.values())) or 1.0,
                     **{'from': start, 'to': start + 86400})
 
+    def pace(self, line, tray, t):
+        """Own time over expected time on the last 3 to 5 segments of the bus whose latest position is of time t. None if not known."""
+        for c in self.chainer.live.get((line, tray), ()):
+            r = getattr(c, 'runs', None)
+            if c[-1][0] == t and r and len(r) >= 3: return (sum(d for d, _ in r) + 30) / (sum(e for _, e in r) + 30)
+        return None
+
     def city(self, now):
         q = self.recent
         while q and now - q[0][0] > self.p['window']: q.popleft()
@@ -157,16 +170,16 @@ class Model:
             self._city = min(1.4, max(0.7, sum(d for _, d, _ in q) / max(1.0, sum(e for _, _, e in q))))
         return self._city
 
-    def times(self, stops, progress, sched, prog, t_fix, midnight, delay, waiting, now, ready=None):
+    def times(self, stops, progress, sched, prog, t_fix, midnight, delay, waiting, now, ready=None, late=None, pace=None):
         """Predicted POSIX time at each stop from index nxt on. stops: ids; progress: m along the shape; sched: timetable seconds
         after midnight; prog: the bus's progress at t_fix; delay: the tracker's delay; ready:
-        s until a waiting bus can leave, P['ready'] by default. Returns (nxt, [times])."""
+        s until a waiting bus can leave, P['ready'] by default; late: s after the timetable it leaves, P['late'] by default. Returns (nxt, [times])."""
         p = self.p
         waiting = waiting or prog < progress[0] + 40
         nxt = 0 if waiting else next((i for i, m in enumerate(progress) if m >= prog - 30), len(progress) - 1)
         out = []
         if waiting:
-            t = max(midnight + sched[0] + p['late'], now + (p['ready'] if ready is None else ready))
+            t = max(midnight + sched[0] + (p['late'] if late is None else late), now + (p['ready'] if ready is None else ready))
             out.append(t)
             for i in range(1, len(stops)):
                 t += self.duration((stops[i - 1], stops[i]), progress[i] - progress[i - 1], sched[i] - sched[i - 1], now, at=t)
@@ -180,6 +193,9 @@ class Model:
                     share = 1.0 if i > nxt else max(0.0, min(1.0, (progress[i] - prog) / length)) if length > 0 else 0.0
                     t += share * self.duration((stops[i - 1], stops[i]), length, sched[i] - sched[i - 1], now, at=t)
                 out.append(t)
+            if pace is not None and p['pace']:
+                g = 1 + p['pace'][0] * max(-p['pace'][1], min(p['pace'][1], pace - 1))
+                out = [t_fix + (x - t_fix) * g for x in out]
             start, base = 0, delay
         a = p['alpha']
         for j in range(start, len(out)):

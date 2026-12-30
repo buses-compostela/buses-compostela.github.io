@@ -122,7 +122,7 @@ def build():
         f.header.gtfs_realtime_version = '2.0'; f.header.incrementality = rt.FeedHeader.FULL_DATASET; f.header.timestamp = ts
     matched = active = layover = relaxed = upcoming = canceled = 0
     with LOCK:
-        bs = F.buses(TK, ASG[0])
+        bs = F.buses(TK, ASG[0], MODEL)
         fc = F.forecast(MODEL, bs, now)
     for b in bs:
         if now - b.fix[0] > F.STALE: continue
@@ -303,7 +303,7 @@ def memory():
     try:
         with open(state_file(), 'rb') as fh: s = pickle.load(fh)
         if s['version'] != STATE_VERSION or time.time() - os.path.getmtime(state_file()) > NEXT_MAX: return {}
-        return {k: v for k, v in s['model'].__dict__.items() if k in ('ran', 'quiet')}
+        return {k: v for k, v in s['model'].__dict__.items() if k in ('ran', 'quiet', 'began')}
     except Exception: return {}
 
 def restore_state(now):
