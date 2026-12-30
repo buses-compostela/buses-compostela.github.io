@@ -17,6 +17,7 @@ TZ = G.TZ
 OFF = 40          # m from the shape
 MAX_GAP = 180     # s between chained fixes
 VMAX = 25         # m/s
+MARGIN = 8        # m/s over the faster reported speed of two fixes that the truth allows between them (reach)
 HEADING = 45      # degrees between the heading of a moving bus and the shape where it is
 JOIN_GAP = 600    # s without a usable position after which two pieces are not joined into one run
 BACK = 300        # m a run may seem to go back where two pieces join
@@ -34,11 +35,18 @@ def route_stops():
     for tid, seq in G.ST.items(): stops[(G.TRIPS[tid]['route_id'], G.TRIPS[tid]['shape_id'])].update(zip((s for s, _ in seq), G.trip_prog(tid)[0]))
     return {k: sorted(v, key=lambda s: s[1]) for k, v in stops.items()}
 
+def reach(v0, v1, dt):
+    """m a bus can have gone in dt s between two fixes that report v0 and v1 m/s. VMAX, or more where a fix says the bus is fast:
+    on the motorway buses of lines 2 and 6 cover over 1,590 m in 60 s, and VMAX cut their runs (2026-12-22 to -26, the mean speed
+    between two fixes is over the faster reported one by 8.4 m/s in 1 of 1,000 cases)."""
+    return max(VMAX, max(v0, v1) + MARGIN) * dt
+
 class Chain(list):
     last = None      # (stop index, time) of its latest pass, kept by predict.Model
 
 class Chainer:
     """Chains fixes one at a time (in the order they arrive). Each chain is a list of (t, progress m, speed m/s, x, y)."""
+    fast = False     # the truth allows more than VMAX where the reported speeds do (reach); predict.Model keeps VMAX
     def __init__(self):
         self.live = collections.defaultdict(list)
         self.recent = collections.defaultdict(collections.deque)     # line -> (t, x, y, speed) of the last MAX_GAP s
@@ -62,7 +70,7 @@ class Chainer:
             dt = t - t0
             if dt <= 0: continue
             for m in cand:
-                if -40 <= m - m0 <= VMAX * dt + 80:
+                if -40 <= m - m0 <= (reach(v0, spd, dt) if self.fast else VMAX * dt) + 80:
                     cost = abs(m - m0 - (v0 + spd) / 2 * dt) / (50 + 3 * dt)
                     if best is None or cost < best[0]: best = (cost, c, max(m, m0))
         if best:
@@ -89,6 +97,7 @@ def fixes(rows):
 def chained(rows):
     """{(line, tray): [chain, ...]} of fixes in order, before join()."""
     ch, out, known = Chainer(), collections.defaultdict(list), set()
+    ch.fast = True
     for r in rows:
         c, _ = ch.add(r['line'], r['tray'], ts(r['pos_time']), r['lat'], r['lon'], r['spd'], r['hdg'])
         if c and id(c) not in known: known.add(id(c)); out[(r['line'], r['tray'])].append(c)
@@ -116,7 +125,7 @@ def turns(cs):
         for j in range(i + 1, len(cs)):
             if cs[j][0][0] > cs[i][-1][0]: j = None; break
             both = sorted([(p, 0) for p in cs[i]] + [(p, 1) for p in cs[j]])
-            if all(p[0] < q[0] and -BACK <= q[1] - p[1] <= VMAX * (q[0] - p[0]) + 80 for (p, a), (q, b) in zip(both, both[1:]) if a != b): break
+            if all(p[0] < q[0] and -BACK <= q[1] - p[1] <= reach(p[2], q[2], q[0] - p[0]) + 80 for (p, a), (q, b) in zip(both, both[1:]) if a != b): break
         else: j = None
         if j is None: i += 1; continue
         cs[i] = forward(Chain(p for p, _ in both)); del cs[j]
@@ -135,7 +144,7 @@ def join(cs, length):
     for i, a in enumerate(cs):
         for j, b in enumerate(cs):
             dt, dm = b[0][0] - a[-1][0], b[0][1] - a[-1][1]
-            if i != j and 0 < dt <= JOIN_GAP and -BACK <= dm <= VMAX * dt and a[-1][1] < length - BACK: pairs.append((dt + max(0, -dm), i, j))
+            if i != j and 0 < dt <= JOIN_GAP and -BACK <= dm <= reach(a[-1][2], b[0][2], dt) and a[-1][1] < length - BACK: pairs.append((dt + max(0, -dm), i, j))
     after, before = {}, {}
     for _, i, j in sorted(pairs):
         if i not in after and j not in before: after[i] = j; before[j] = i
