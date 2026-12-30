@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the STELA GTFS-Realtime feed and tell ntfy.sh about problems
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/stela-gtfs-health
+DynamicUser=yes
+StateDirectory=stela-gtfs-health
+Nice=10

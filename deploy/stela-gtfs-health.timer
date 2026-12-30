@@ -1,0 +1,8 @@
+[Unit]
+Description=Check the STELA GTFS-Realtime feed every 5 minutes
+
+[Timer]
+OnCalendar=*:03/5
+
+[Install]
+WantedBy=timers.target

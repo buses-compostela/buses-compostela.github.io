@@ -27,7 +27,7 @@ LIVE = 'https://bus.stela.gal/wp-json/timebus/v1/tiempo-real/vehiculos'      # l
 TK = T.Tracker(); LOCK = threading.Lock(); SEEN = {}; ASG = [{}]
 MODEL = None   # predict.Model, set at start up
 HISTORY_DAYS = 7
-STATE = {'polls': 0, 'last_poll': None, 'error': None}
+STATE = {'polls': 0, 'failed': 0, 'unreadable': 0, 'last_poll': None, 'error': None}      # failed: polls; unreadable: entries of the list, every poll
 
 SHOWN = {}         # bus id -> (trip, progress) last published, for forecast.place
 
@@ -65,7 +65,7 @@ def read(vs, nowd):
                               'hdg': v.get('rumbo'), 'spd': v.get('velocidad'), 'pos_time': k[1]})
             o = dict(line=k[0], tray=tray, lat=k[2], lon=k[3], spd=v.get('velocidad') or 0, hdg=v.get('rumbo') or 0,
                      t=datetime.fromisoformat(k[1]).replace(tzinfo=R.TZ).timestamp())
-        except (AttributeError, KeyError, TypeError, ValueError): continue
+        except (AttributeError, KeyError, TypeError, ValueError): STATE['unreadable'] += 1; continue
         keys.add(k)
         if k in SEEN: continue
         SEEN[k] = None
@@ -94,7 +94,7 @@ def poll_loop():
                     for o in obs: MODEL.fix(o['line'], o['tray'], o['t'], o['lat'], o['lon'], o['spd'])
             STATE.update(polls=STATE['polls'] + 1, last_poll=datetime.now(R.TZ).isoformat(timespec='seconds'), error=None)
         except Exception as e:
-            STATE['error'] = f'{type(e).__name__}: {e}'
+            STATE.update(failed=STATE['failed'] + 1, error=f'{type(e).__name__}: {e}')
         if time.time() - saved > SAVE_EVERY: save_state(); saved = time.time()
         STOP.wait(5)
 

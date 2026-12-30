@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Every 5 minutes (stela-gtfs-health.timer): is the realtime feed well? A problem seen twice in a row is sent once to the ntfy.sh topic in
+/etc/stela-gtfs-ntfy, and so is its end. The topic is not in the repo: whoever knows it can read and write it. --test sends a message."""
+import json, os, sys, time, urllib.request
+from datetime import datetime
+URL, NOTE = 'https://manueldeprada.com/stela-gtfs-rt/health', '/var/lib/stela-gtfs-health/state.json'
+
+def send(title, text, priority='default'):
+    topic = open('/etc/stela-gtfs-ntfy').read().strip()
+    urllib.request.urlopen(urllib.request.Request(f'https://ntfy.sh/{topic}', text.encode(), {'Title': title, 'Priority': priority}), timeout=20).close()
+
+def age(t): return time.time() - datetime.fromisoformat(t).timestamp() if t else 1e9
+
+def problems(h, old):
+    """What is wrong in the answer h of /health; old: the one of 5 minutes ago."""
+    out = []; new = lambda k: h.get(k, 0) - old.get(k, 0) if h.get('polls', 0) >= old.get('polls', 0) else h.get(k, 0)       # counts restart with the server
+    if age(h.get('last_poll')) > 180: out.append(f"no successful poll for {min(age(h.get('last_poll')) / 60, 9999):.0f} min ({h.get('error')})")
+    elif new('failed') > max(5, 0.1 * new('polls')): out.append(f"{new('failed')} polls failed in 5 min, {new('polls')} worked ({h.get('error')})")
+    if new('unreadable') > 20: out.append(f"{new('unreadable')} entries of the bus list could not be read in 5 min")
+    if 8 <= datetime.now().hour < 22 and age(h.get('last_fix_poll')) > 900: out.append('no new bus position for 15 min')
+    if h.get('active', 0) >= 10 and h.get('matched', 0) < 0.6 * h['active']: out.append(f"only {h['matched']} of {h['active']} buses have a trip")
+    if h.get('canceled', 0) >= 20: out.append(f"{h['canceled']} trips are canceled")
+    return out
+
+def main():
+    try: s = json.load(open(NOTE))
+    except Exception: s = {'health': {}, 'bad': 0, 'told': False}
+    try:
+        req = urllib.request.Request(URL, headers={'User-Agent': 'stela-gtfs-health'})
+        with urllib.request.urlopen(req, timeout=30) as r: h = json.load(r)
+        bad = problems(h, s['health'])
+    except Exception as e: h, bad = s['health'], [f'the feed does not answer: {type(e).__name__}: {e}']
+    s['health'] = h; s['bad'] = s['bad'] + 1 if bad else 0
+    try:
+        if s['bad'] >= 2 and not s['told']: send('Santiago buses: feed problem', '; '.join(bad), 'high'); s['told'] = True
+        elif not bad and s['told']: send('Santiago buses: feed works again', f"{h.get('matched')} of {h.get('active')} buses have a trip"); s['told'] = False
+    finally:
+        with open(NOTE + '.tmp', 'w') as fh: json.dump(s, fh)
+        os.replace(NOTE + '.tmp', NOTE)
+    print('; '.join(bad) or 'well')
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--test']: send('Santiago buses: test', 'Alerts about the realtime feed will arrive here.')
+    else: main()
