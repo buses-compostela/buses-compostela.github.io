@@ -5,7 +5,8 @@ same code.
   its timetable waits for it (holding()).
 - A trip without a bus yet, leaving within HORIZON: it leaves as late as the line's trips did today (usual_late()), or about now
   when that has passed (in ABSENT s when no bus of the line is near the first stop).
-  GRACE s after the timetable its first stop goes back to the timetable, and LINGER s after it the other stops do.
+  GRACE s after the timetable its first stop goes back to the timetable. LINGER s after it only the stops whose timetable time
+  is still ahead are predicted: without a prediction a reader shows that time there, too early for a bus that has not left yet.
   No stop of it is reached before a bus of the line can be there: see forecast() and previous().
 - A trip without a bus on a line that has stopped running: canceled (Quiet), a Forecast without delays.
 
@@ -154,7 +155,7 @@ def forecast(model, bs, now, pretrip=True, turn=True, ran=True, quiet=True):
             if not b.trip and now - b.fix[0] < LINGER: pool[b.line].append([now, T.xy(b.fix[1], b.fix[2])])
     held = set(out)        # trips with a bus, and below those that were given one
     for t, tid, d0 in deps:
-        if tid in out or tid in left or tid in over or not now - LINGER <= t <= now + HORIZON: continue
+        if tid in out or tid in left or tid in over or t > now + HORIZON or d0 + R.ST[tid][-1][1] <= now - PAST and t < now - LINGER: continue
         P, sched = T.trip_prog(tid); ids = [s for s, _ in R.ST[tid]]; k = (tid.split('_')[0], d0)
         if k not in lates: lates[k] = usual_late(model, *k)
         _, times = model.times(ids, P, sched, 0.0, now, d0, 0.0, True, now, ABSENT if t < now + ABSENT and not standing(bs, tid, now) else None, lates[k])
@@ -164,12 +165,13 @@ def forecast(model, bs, now, pretrip=True, turn=True, ran=True, quiet=True):
         # the trip before it has a bus, and only up to the earliest possible ones (Model.soonest).
         # On 2026-12-26 line 1's 19:00 from Hospital Clínico left at 19:13, when its bus arrived; the feed had said "in 6 min"
         # at the next stop for 14 min.
-        c = min((c for c in pool[tid.split('_')[0]] if math.dist(c[1], T.xy(*R.STOPS[ids[0]])) <= END), default=None) if tid in before else None
+        c = min((c for c in pool[tid.split('_')[0]] if math.dist(c[1], T.xy(*R.STOPS[ids[0]])) <= END), default=None) if tid in before and t >= now - LINGER else None
         if c:
             soon = model.soonest(ids, P, sched, 0.0, max(d0 + sched[0], now, c[0]), now, QUICK)
             if before[tid] in held: times = [max(x, y) for x, y in zip(times, soon)]; held.add(tid)
             c[0], c[1] = soon[-1] + TURN, T.xy(*R.STOPS[ids[-1]])
         nxt = int(t < now - GRACE)       # long overdue: the first stop goes back to the timetable
+        if t < now - LINGER: nxt = next(i for i, x in enumerate(sched) if d0 + x > now - PAST)      # and here only the stops still ahead in it
         out[tid] = Forecast(None, nxt, [x - d0 - sched[i] for i, x in enumerate(times)][nxt:], d0)
     out.update(over)
     if quiet:
