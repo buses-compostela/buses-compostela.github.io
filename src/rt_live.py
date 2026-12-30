@@ -53,26 +53,37 @@ def forget():
     if len(SEEN) > 50000:
         for k in list(SEEN)[:len(SEEN) - 25000]: del SEEN[k]
 
+def read(vs, nowd):
+    """The new fixes of one answer: for the tracker, for the recording, those without a route variant (since 2026-12-29 some buses have
+    none: only recorded, apart), and the keys of every fix listed. An entry that cannot be read is left out: it must not cost the others."""
+    obs = []; rec = []; bare = []; keys = set()
+    for v in vs:
+        try:
+            if v.get('codigoEmpresa') != '0001': continue
+            k = (v['codigoLinea'], v['fechaPosicion'], v['latitud'], v['longitud']); tray = v.get('codigoTrayecto')
+            row = json.dumps({'poll': nowd.isoformat(timespec='seconds'), 'line': k[0], 'tray': tray, 'lat': k[2], 'lon': k[3],
+                              'hdg': v.get('rumbo'), 'spd': v.get('velocidad'), 'pos_time': k[1]})
+            o = dict(line=k[0], tray=tray, lat=k[2], lon=k[3], spd=v.get('velocidad') or 0, hdg=v.get('rumbo') or 0,
+                     t=datetime.fromisoformat(k[1]).replace(tzinfo=R.TZ).timestamp())
+        except (AttributeError, KeyError, TypeError, ValueError): continue
+        keys.add(k)
+        if k in SEEN: continue
+        SEEN[k] = None
+        if tray: rec.append(row); obs.append(o)
+        else: bare.append(row)
+    return obs, rec, bare, keys
+
 def poll_loop():
     saved = time.time()
     while not STOP.is_set():
         try:
             req = urllib.request.Request(LIVE, headers={'User-Agent': A.UA})
             with urllib.request.urlopen(req, timeout=20) as r: vs = json.load(r)['data']['vehiculos']
-            obs = []; rec = []; keys = set()
-            nowd = datetime.now(R.TZ)
-            for v in vs:
-                if v.get('codigoEmpresa') != '0001': continue
-                k = (v['codigoLinea'], v['fechaPosicion'], v['latitud'], v['longitud'])
-                keys.add(k)
-                if k in SEEN: continue
-                SEEN[k] = None
-                rec.append(json.dumps({'poll': nowd.isoformat(timespec='seconds'), 'line': v['codigoLinea'], 'tray': v['codigoTrayecto'], 'lat': v['latitud'],
-                                       'lon': v['longitud'], 'hdg': v.get('rumbo'), 'spd': v.get('velocidad'), 'pos_time': v['fechaPosicion']}))
-                obs.append(dict(line=v['codigoLinea'], tray=v['codigoTrayecto'], lat=v['latitud'], lon=v['longitud'], spd=v.get('velocidad') or 0,
-                                hdg=v.get('rumbo') or 0, t=datetime.fromisoformat(v['fechaPosicion']).replace(tzinfo=R.TZ).timestamp()))
+            nowd = datetime.now(R.TZ); obs, rec, bare, keys = read(vs, nowd)
             if rec:
                 with open(f'{R.ROOT}/rec/vehicles-{nowd.date()}.jsonl', 'a') as fh: fh.write('\n'.join(rec) + '\n')
+            if bare:
+                with open(f'{R.ROOT}/rec/unlabeled-{nowd.date()}.jsonl', 'a') as fh: fh.write('\n'.join(bare) + '\n')
             note_parked(keys, nowd)
             forget()
             with LOCK:
