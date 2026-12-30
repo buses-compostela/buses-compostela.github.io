@@ -39,6 +39,9 @@ VERSIONS = [
     ('cb9044f', '2026-12-28', 'Trip that does not fit stays away', 'A trip that does not fit a bus no longer comes back to it', None),
     ('5d9d06d', '2026-12-28', 'Recent buses count less far ahead', 'What slowed the last buses counts less for stops reached much later', None),
     ('55d1cbb', '2026-12-28', 'Canceled trips when a line stops', 'Trips of a line that has stopped running are canceled (it changes nothing here: these cases need a bus that came)', None),
+    ('822ae6e', '2026-12-30', 'Late lines today, own pace', 'Trips not started leave as late as the line does today, and each bus keeps part of its own pace', None),
+    ('05ae56e', '2026-12-30', 'Shapes on the road buses drive', '21 more route shapes on the road buses drive', None),
+    ('ccee5b9', '2026-12-30', 'Overdue trips keep their prediction', 'A trip long overdue without a bus keeps its prediction', None),
 ]
 
 CHECK_SINCE = '2026-12-27'      # the versions from this date on were designed on the days before the --check day and checked on it
@@ -69,7 +72,6 @@ TRIED = [
     ('1385a9a', 'Standing bus: the rest of the stretch capped by distance', [-3.2, -3.2, -4.3, -5.0, -4.4]),
     ('1385a9a', 'Standing bus: departure counted 150 m past the stop', [-3.1, -3.7, -4.9, -10.2, -6.3]),
     ('c48a523', 'Waiting bus also in the travel-time model', [0.2, 0.1, 0.2, 0.0, -0.1]),
-    ('5b09d4b', 'Own pace of each bus over its last stops', [-0.8, -0.5, -0.6, -0.7, -0.7]),
     ('5b09d4b', 'Pairs of trips by service number', [0.1, 0.0, 0.1, 0.0, 0.0]),
     ('5b09d4b', 'A trip is over only near its last stop', [0.3, 0.2, 0.4, 0.1, 0.0]),
     ('5b09d4b', 'No update for a trip left on the way', [0.4, 0.7, 0.3, 0.0, 0.0]),
@@ -84,6 +86,7 @@ TRIED = [
     ('ecc42f2', 'Usual lateness of each route at its first stop', [-0.23, -1.13, -2.02, -0.97, -0.52]),
     ('ecc42f2', 'Departure moved by the lateness of the bus expected to make it', [0.94, -1.03, -1.21, -1.68, -0.56]),
     ('ecc42f2', 'Small trees for departure times', [1.2, -1.0, -2.4, -1.7, -1.1]),
+    ('55d1cbb', 'No trip for a bus that drives away from its route', [-0.1, 0.0, 0.0, 0.3, -0.2]),
 ]
 
 def rows(src, day, out, history, ask=None):

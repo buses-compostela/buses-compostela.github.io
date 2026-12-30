@@ -97,7 +97,7 @@ svg { display: block; width: 100%; height: auto; }
 <h2>Limits</h2>
 <ul>
 <li>Five days of service (three weekdays, a holiday, and a Saturday) and most of a Sunday.</li>
-<li>The five full days were used to choose parts of the method, so new days may score worse. The Sunday was used only to check changes chosen on the other days. Days not used at all will be added.</li>
+<li>Dec 22 to 26 were used to choose parts of the method, so new days may score worse. Dec 27 and 28 were used only to check changes chosen on the other days. Dec 29 and 30 are left out: a fault in our server lost part of the bus positions.</li>
 <li>The source does not say which trip a bus is on, so we infer it.</li>
 <li>Buses that never report a position are missing.</li>
 </ul>
@@ -208,7 +208,7 @@ function progress(p) {
   $('progress-result').innerHTML = `The mean error of a next-bus prediction went from <b>${app.value.toFixed(0)} s</b> with the app to <b>${last.value.toFixed(0)} s</b> with today's feed, ` +
     `${(100 * (1 - last.value / app.value)).toFixed(0)}% less, in ${kept.length - 1} changes. ${tried} more were tried and dropped.`;
   $('progress-note').textContent = `Every version answered the same ${p.cases.toLocaleString('en-US')} cases of ${names[0]} to ${names.at(-1)}. Errors over 10 minutes count as 10, and the minute taken off for close buses is left out. The timetable alone: ${p.timetable.toFixed(0)} s. ` +
-    `The rule for keeping a change: it helps on every day tried and holds on a day that was not used to design it. A gray point sits where the change measured at the time puts it. One below the line failed that rule, or another version of the same idea did better.` +
+    `The rule for keeping a change: it helps on every day tried and holds on a day that was not used to design it. Route shapes are corrected where the positions of the buses show another road, also when a day scores slightly worse. A gray point sits where the change measured at the time puts it. One below the line failed that rule, or another version of the same idea did better.` +
     (c ? ` The changes made from ${day(c.since)} on were designed on these days. On ${day(c.day)}, used only to check them, the error fell from ${c.versions[c.before].toFixed(0)} s to ${c.versions[c.last].toFixed(0)} s (app ${c.app.toFixed(0)} s).` : '');
 }
 
