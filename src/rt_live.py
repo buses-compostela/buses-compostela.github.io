@@ -297,13 +297,23 @@ def save_state(path=None):
     except Exception as e:
         print(f'state not saved: {type(e).__name__}: {e}', flush=True)
 
+def memory():
+    """What the process before knew that recordings do not give back: the trips that ran and the lines that have stopped
+    (forecast.finished, forecast.Quiet). Without it a new zip announced canceled trips again (2026-12-29 22:11)."""
+    try:
+        with open(state_file(), 'rb') as fh: s = pickle.load(fh)
+        if s['version'] != STATE_VERSION or time.time() - os.path.getmtime(state_file()) > NEXT_MAX: return {}
+        return {k: v for k, v in s['model'].__dict__.items() if k in ('ran', 'quiet')}
+    except Exception: return {}
+
 def restore_state(now):
     """Takes over the saved state if it is from today, or younger than the tracker keeps a bus. Returns its last poll or None.
     The file is written by this service only, into its own recording folder."""
     global TK, MODEL, SEEN
+    old = {}
     try:
         if os.path.exists(next_file()):       # built for this code while the code before it was still serving: use it once
-            if time.time() - os.path.getmtime(next_file()) < NEXT_MAX: os.replace(next_file(), state_file())
+            if time.time() - os.path.getmtime(next_file()) < NEXT_MAX: old = memory(); os.replace(next_file(), state_file())
             else: os.remove(next_file())
         with open(state_file(), 'rb') as fh: s = pickle.load(fh)
         t = datetime.fromisoformat(s['poll'])
@@ -316,7 +326,10 @@ def restore_state(now):
             for k in [k for k, e in d.items() if e and e[0] not in R.ST]: del d[k]
         ASG[0] = s['asg']
         MODEL = s['model']
-        if MODEL: MODEL.attach(route_stops())
+        if MODEL:
+            MODEL.__dict__.update(old)
+            MODEL.ran = {k: v for k, v in getattr(MODEL, 'ran', {}).items() if k in R.ST}
+            MODEL.attach(route_stops())
         STATE['last_fix_poll'] = s['poll']
         return s['poll']
     except FileNotFoundError: return None
