@@ -113,6 +113,15 @@ def finish(vp, e, at):
     nxt = max(raw.current_stop_sequence - 1, next((i for i, m in enumerate(prg) if m >= at.m), len(prg) - 1))
     p.stop_id, p.current_stop_sequence = seq[nxt][0], nxt + 1
 
+DUE = [None, []]   # a date and the first and last times of its trips
+def due(now):
+    """How many trips the timetable has under way: buses on their way to or from the depot come on top of these (the alerts use it)."""
+    d = datetime.fromtimestamp(now, R.TZ).date()
+    if DUE[0] != d:
+        day = F.midnight(now)
+        DUE[:] = d, [(day + R.ST[tid][0][1], day + R.ST[tid][-1][1]) for tid, r in R.TRIPS.items() if R.active(r['service_id'], d)]
+    return sum(a <= now <= b for a, b in DUE[1])
+
 QUIET = [[]]       # the lines whose trips without a bus are canceled now (forecast.Quiet), to log every change
 
 def build():
@@ -154,7 +163,7 @@ def build():
     for k in SHOWN.keys() - {b.id for b in bs}: del SHOWN[k]
     quiet = sorted({tid.split('_')[0] for tid, f in fc.items() if f.bus is None and not f.delays})
     if quiet != QUIET[0]: QUIET[0] = quiet; print(f"lines that have stopped: {' '.join(quiet) or 'none'} ({canceled} trips canceled)", flush=True)
-    return vp, raw, tu, dict(active=active, matched=matched, layover=layover, relaxed=relaxed, upcoming=upcoming, canceled=canceled)
+    return vp, raw, tu, dict(active=active, due=due(now), matched=matched, layover=layover, relaxed=relaxed, upcoming=upcoming, canceled=canceled)
 
 def line_names():
     with zipfile.ZipFile(R.ZIP).open('routes.txt') as fh:

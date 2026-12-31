@@ -18,7 +18,9 @@ def problems(h, old):
     elif new('failed') > max(5, 0.1 * new('polls')): out.append(f"{new('failed')} polls failed in 5 min, {new('polls')} worked ({h.get('error')})")
     if new('unreadable') > 20: out.append(f"{new('unreadable')} entries of the bus list could not be read in 5 min")
     if 8 <= datetime.now().hour < 22 and age(h.get('last_fix_poll')) > 900: out.append('no new bus position for 15 min')
-    if h.get('active', 0) >= 10 and h.get('matched', 0) < 0.6 * h['active']: out.append(f"only {h['matched']} of {h['active']} buses have a trip")
+    n = min(h.get('active', 0), h.get('due', 0))        # not the buses that drive to or from the depot, half of them at 6:45
+    if n >= 10 and h.get('matched', 0) < 0.6 * n: out.append(f"only {h['matched']} of {h['active']} buses have a trip, {h['due']} trips are due")
+    if 11 <= datetime.now().hour < 20 and h.get('active', 0) >= 10 and not h.get('due', 0): out.append(f"{h['active']} buses on the road, but the timetable has no trip now")
     if h.get('canceled', 0) >= 20: out.append(f"{h['canceled']} trips are canceled")
     return out
 
